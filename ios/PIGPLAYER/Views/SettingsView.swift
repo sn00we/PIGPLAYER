@@ -182,12 +182,19 @@ struct SettingsView: View {
                     .listRowBackground(PigTheme.bgElevated)
 
                     // MARK: - Audio & Screen
-                    Section("Áudio e Tela") {
+                    Section {
+                        Toggle("Tocar junto com Câmera / Vídeos", isOn: $audio.mixWithCameraAndApps)
+                            .tint(PigTheme.fireOrange)
+
                         Toggle("Limiter Anti-Clip (Proteção do EQ)", isOn: $audio.antiClipEnabled)
                             .tint(PigTheme.fireOrange)
 
                         Toggle("Manter Tela Sempre Ligada", isOn: $audio.keepScreenAwake)
                             .tint(PigTheme.fireOrange)
+                    } header: {
+                        Text("Áudio e Tela")
+                    } footer: {
+                        Text("Para gravar vídeos na Câmera do iPhone sem parar a música, ative também nos Ajustes do iPhone: Câmera -> Gravar Som -> Permitir Reprodução de Áudio. (Obs.: no iOS, o modo Mix oculta os botões da tela bloqueada enquanto ativo).")
                     }
                     .listRowBackground(PigTheme.bgElevated)
 

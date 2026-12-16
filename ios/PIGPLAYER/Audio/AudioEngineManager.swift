@@ -18,6 +18,8 @@ final class AudioEngineManager: ObservableObject {
     @Published var isShuffle: Bool = false
     @Published var repeatMode: RepeatMode = .all
     @Published var lastError: String?
+    /// Real audio quality badge for the currently loaded file (e.g. "MP3 • 44.1 kHz" or "FLAC • 48 kHz").
+    @Published var currentAudioFormatLabel: String = ""
 
     // MARK: - Volume & Metering State
     /// Clean master volume from 0% to 100% (mapped smoothly up to 0 dB max — zero overdrive distortion).
@@ -114,7 +116,15 @@ final class AudioEngineManager: ObservableObject {
     @Published var antiClipEnabled: Bool = true {
         didSet {
             UserDefaults.standard.set(antiClipEnabled, forKey: StorageKeys.antiClip)
-            peakLimiter.bypass = !antiClipEnabled
+            applyEqualizerSettings()
+        }
+    }
+
+    /// Optional 30 Hz sub-sonic high-pass filter to remove inaudible rumble and keep car/speaker bass tight.
+    @Published var subsonicFilterEnabled: Bool = false {
+        didSet {
+            UserDefaults.standard.set(subsonicFilterEnabled, forKey: StorageKeys.subsonicFilter)
+            applyEqualizerSettings()
         }
     }
 
@@ -141,6 +151,15 @@ final class AudioEngineManager: ObservableObject {
             DispatchQueue.main.async {
                 UIApplication.shared.isIdleTimerDisabled = self.keepScreenAwake
             }
+        }
+    }
+
+    /// When enabled, sets AVAudioSession `.mixWithOthers` so Camera, Stories, and other apps
+    /// do not interrupt playback (note: iOS hides Lock Screen controls while mixing).
+    @Published var mixWithCameraAndApps: Bool = false {
+        didSet {
+            UserDefaults.standard.set(mixWithCameraAndApps, forKey: StorageKeys.mixWithCamera)
+            configureAudioSession()
         }
     }
 
@@ -188,8 +207,8 @@ final class AudioEngineManager: ObservableObject {
     private let engine = AVAudioEngine()
     private let playerNode = AVAudioPlayerNode()
     private let inputMixer = AVAudioMixerNode()
-    // 10 graphic bands + 1 Bass Boost + 2 Loudness contour bands (low/high shelf)
-    private let eqNode = AVAudioUnitEQ(numberOfBands: 13)
+    // 10 graphic bands + 1 Bass Boost (60Hz) + 2 Loudness contour bands + 1 Sub-sonic HPF (30Hz)
+    private let eqNode = AVAudioUnitEQ(numberOfBands: 14)
     private let reverbNode = AVAudioUnitReverb()
     private let faderMixer = AVAudioMixerNode()
     private let peakLimiter: AVAudioUnitEffect
@@ -210,6 +229,7 @@ final class AudioEngineManager: ObservableObject {
     private var sleepFadeMultiplier: Float = 1.0
     private var isPausedWithScheduledBuffer: Bool = false
     private var lastLoadedReverbMode: LiveReverbMode = .off
+    private var wasPlayingBeforeInterruption: Bool = false
 
     private weak var libraryManager: FolderLibraryManager?
     private let nowPlaying = NowPlayingController()
@@ -225,11 +245,13 @@ final class AudioEngineManager: ObservableObject {
         static let reverbMix = "pig_reverb_mix"
         static let customPresets = "pig_custom_eq_presets"
         static let antiClip = "pig_anti_clip"
+        static let subsonicFilter = "pig_subsonic_filter"
         static let vuStyle = "pig_vu_style"
         static let vuCustomLow = "pig_vu_custom_low"
         static let vuCustomMid = "pig_vu_custom_mid"
         static let vuCustomHigh = "pig_vu_custom_high"
         static let keepAwake = "pig_keep_awake"
+        static let mixWithCamera = "pig_mix_camera_apps"
         static let showSpectrumFFT = "pig_show_spectrum_fft"
         static let fftStyle = "pig_fft_style"
         static let fftCustomLow = "pig_fft_custom_low"
@@ -308,6 +330,9 @@ final class AudioEngineManager: ObservableObject {
         if defaults.object(forKey: StorageKeys.antiClip) != nil {
             antiClipEnabled = defaults.bool(forKey: StorageKeys.antiClip)
         }
+        if defaults.object(forKey: StorageKeys.subsonicFilter) != nil {
+            subsonicFilterEnabled = defaults.bool(forKey: StorageKeys.subsonicFilter)
+        }
         if let rawStyle = defaults.string(forKey: StorageKeys.vuStyle),
            let parsedStyle = VUMeterStyle(rawValue: rawStyle) {
             vuMeterStyle = parsedStyle
@@ -323,6 +348,9 @@ final class AudioEngineManager: ObservableObject {
         }
         if defaults.object(forKey: StorageKeys.keepAwake) != nil {
             keepScreenAwake = defaults.bool(forKey: StorageKeys.keepAwake)
+        }
+        if defaults.object(forKey: StorageKeys.mixWithCamera) != nil {
+            mixWithCameraAndApps = defaults.bool(forKey: StorageKeys.mixWithCamera)
         }
         if defaults.object(forKey: StorageKeys.showSpectrumFFT) != nil {
             showSpectrumFFT = defaults.bool(forKey: StorageKeys.showSpectrumFFT)
@@ -350,7 +378,11 @@ final class AudioEngineManager: ObservableObject {
     private func configureAudioSession() {
         let session = AVAudioSession.sharedInstance()
         do {
-            try session.setCategory(.playback, mode: .default, options: [])
+            let options: AVAudioSession.CategoryOptions = mixWithCameraAndApps ? [.mixWithOthers] : []
+            try session.setCategory(.playback, mode: .default, options: options)
+            // Prefer native 48 kHz Hi-Fi rate & stable 20ms buffer to minimize resampling and avoid glitches.
+            try? session.setPreferredSampleRate(48000)
+            try? session.setPreferredIOBufferDuration(0.02)
             try session.setActive(true)
         } catch {
             lastError = "Falha na sessão de áudio: \(error.localizedDescription)"
@@ -376,9 +408,11 @@ final class AudioEngineManager: ObservableObject {
             band.bypass = false
         }
 
+        // Focused musical punch at 60 Hz (avoids muddy <25 Hz sub-rumble)
         let subBand = eqNode.bands[10]
-        subBand.filterType = .lowShelf
-        subBand.frequency = 70.0
+        subBand.filterType = .parametric
+        subBand.frequency = 60.0
+        subBand.bandwidth = 0.9
         subBand.gain = bassBoostDB
         subBand.bypass = false
 
@@ -395,7 +429,21 @@ final class AudioEngineManager: ObservableObject {
         loudHigh.gain = loudnessEnabled ? 4.5 : 0.0
         loudHigh.bypass = false
 
-        let stereoFormat = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2)
+        // Optional 30 Hz sub-sonic high-pass filter for ultra-clean speaker excursion
+        let hpfBand = eqNode.bands[13]
+        hpfBand.filterType = .highPass
+        hpfBand.frequency = 30.0
+        hpfBand.bypass = !subsonicFilterEnabled
+
+        // Calibrate Peak Limiter for transparent studio protection (5ms attack preserves punch, 60ms release)
+        AudioUnitSetParameter(peakLimiter.audioUnit, AudioUnitParameterID(kLimiterParam_AttackTime), kAudioUnitScope_Global, 0, 0.005, 0)
+        AudioUnitSetParameter(peakLimiter.audioUnit, AudioUnitParameterID(kLimiterParam_DecayTime), kAudioUnitScope_Global, 0, 0.060, 0)
+        AudioUnitSetParameter(peakLimiter.audioUnit, AudioUnitParameterID(kLimiterParam_PreGain), kAudioUnitScope_Global, 0, 0.0, 0)
+
+        // Match the iPhone/DAC native output sample rate (typically 48 kHz) to prevent double resampling.
+        let hwRate = engine.outputNode.outputFormat(forBus: 0).sampleRate
+        let nativeRate = hwRate > 0 ? hwRate : 48000
+        let stereoFormat = AVAudioFormat(standardFormatWithSampleRate: nativeRate, channels: 2)
 
         // inputMixer automatically handles sample-rate / channel conversion from any audio file.
         engine.connect(playerNode, to: inputMixer, format: stereoFormat)
@@ -406,7 +454,6 @@ final class AudioEngineManager: ObservableObject {
         engine.connect(peakLimiter, to: meterMixer, format: stereoFormat)
         engine.connect(meterMixer, to: engine.mainMixerNode, format: stereoFormat)
 
-        peakLimiter.bypass = !antiClipEnabled
         applyVolumeGain()
         applyEqualizerSettings()
         applyLiveReverbSettings()
@@ -527,15 +574,25 @@ final class AudioEngineManager: ObservableObject {
     }
 
     private func applyEqualizerSettings() {
-        // Keep EQ active if either graphic EQ or Loudness is enabled.
-        eqNode.bypass = !(eqEnabled || loudnessEnabled)
         guard bandGains.count == 10 else { return }
+
+        let hasBandChanges = eqEnabled && (bandGains.contains(where: { abs($0) > 0.01 }) || bassBoostDB > 0.01)
+        let hasPositiveBoost = (eqEnabled && (bandGains.contains(where: { $0 > 0.01 }) || bassBoostDB > 0.01)) || loudnessEnabled
+        let isCompletelyFlat = !hasBandChanges && !loudnessEnabled && !subsonicFilterEnabled
+
+        // True Bypass when completely FLAT: 100% pure studio signal with zero phase shift!
+        eqNode.bypass = isCompletelyFlat
+
         for idx in 0..<10 {
             eqNode.bands[idx].gain = eqEnabled ? bandGains[idx] : 0.0
         }
         eqNode.bands[10].gain = eqEnabled ? bassBoostDB : 0.0
         eqNode.bands[11].gain = loudnessEnabled ? 5.5 : 0.0
         eqNode.bands[12].gain = loudnessEnabled ? 4.5 : 0.0
+        eqNode.bands[13].bypass = !subsonicFilterEnabled
+
+        // Engage calibrated Anti-Clip Limiter automatically only when EQ/Bass/Loudness boosts above 0 dB.
+        peakLimiter.bypass = !(antiClipEnabled && hasPositiveBoost)
     }
 
     private func applyLiveReverbSettings() {
@@ -856,6 +913,7 @@ final class AudioEngineManager: ObservableObject {
             fileSampleRate = file.processingFormat.sampleRate
             fileTotalFrames = file.length
             duration = Double(fileTotalFrames) / max(1.0, fileSampleRate)
+            currentAudioFormatLabel = Self.buildFormatBadge(url: track.url, format: file.fileFormat)
             currentTrack = track
             currentTime = max(0, min(duration, seconds))
             seekFrameOffset = AVAudioFramePosition(currentTime * fileSampleRate)
@@ -949,6 +1007,7 @@ final class AudioEngineManager: ObservableObject {
             fileSampleRate = file.processingFormat.sampleRate
             fileTotalFrames = file.length
             duration = Double(fileTotalFrames) / max(1.0, fileSampleRate)
+            currentAudioFormatLabel = Self.buildFormatBadge(url: track.url, format: file.fileFormat)
             currentTrack = track
             currentTime = max(0, min(duration, seconds))
             seekFrameOffset = AVAudioFramePosition(currentTime * fileSampleRate)
@@ -1025,6 +1084,16 @@ final class AudioEngineManager: ObservableObject {
         } catch {
             lastError = "Erro ao iniciar áudio: \(error.localizedDescription)"
         }
+    }
+
+    private static func buildFormatBadge(url: URL, format: AVAudioFormat) -> String {
+        let ext = url.pathExtension.uppercased()
+        let khz = format.sampleRate / 1000.0
+        let rateStr = khz.truncatingRemainder(dividingBy: 1) == 0
+            ? String(format: "%.0f kHz", khz)
+            : String(format: "%.1f kHz", khz)
+        let isLossless = ["FLAC", "WAV", "AIFF", "AIF", "ALAC"].contains(ext)
+        return isLossless ? "\(ext) • \(rateStr) • HI-FI" : "\(ext) • \(rateStr)"
     }
 
     private func releaseActiveSecurityScope() {
@@ -1108,7 +1177,7 @@ final class AudioEngineManager: ObservableObject {
         )
     }
 
-    // MARK: - Interruptions & Bluetooth Route Changes
+    // MARK: - Interruptions, Camera Hardware Reconfig & Bluetooth Route Changes
     private func observeAudioSessionNotifications() {
         let nc = NotificationCenter.default
         nc.addObserver(
@@ -1123,6 +1192,35 @@ final class AudioEngineManager: ObservableObject {
             name: AVAudioSession.routeChangeNotification,
             object: AVAudioSession.sharedInstance()
         )
+        // Camera opening / recording changes hardware audio format and stops AVAudioEngine;
+        // listening here lets PIGPLAYER restart seamlessly without dropping playback.
+        nc.addObserver(
+            self,
+            selector: #selector(handleEngineConfigurationChange(_:)),
+            name: .AVAudioEngineConfigurationChange,
+            object: engine
+        )
+    }
+
+    @objc private func handleEngineConfigurationChange(_ notification: Notification) {
+        DispatchQueue.main.async {
+            let shouldKeepPlaying = self.isPlaying || self.wasPlayingBeforeInterruption
+            self.configureAudioSession()
+            self.installVUMeterTap()
+
+            if !self.engine.isRunning {
+                self.engine.prepare()
+                try? self.engine.start()
+            }
+
+            if shouldKeepPlaying, self.audioFile != nil {
+                self.seekFrameOffset = AVAudioFramePosition(self.currentTime * self.fileSampleRate)
+                self.isPausedWithScheduledBuffer = false
+                self.scheduleFromCurrentOffset(autoplay: true)
+                self.wasPlayingBeforeInterruption = false
+                self.syncNowPlaying()
+            }
+        }
     }
 
     @objc private func handleAudioInterruption(_ notification: Notification) {
@@ -1134,13 +1232,26 @@ final class AudioEngineManager: ObservableObject {
         DispatchQueue.main.async {
             switch type {
             case .began:
-                self.pause()
+                self.wasPlayingBeforeInterruption = self.isPlaying
+                if self.isPlaying {
+                    self.pause()
+                }
             case .ended:
+                let shouldResumeFlag: Bool
                 if let optionsRaw = info[AVAudioSessionInterruptionOptionKey] as? UInt {
-                    let options = AVAudioSession.InterruptionOptions(rawValue: optionsRaw)
-                    if options.contains(.shouldResume) {
-                        self.resumeOrStart()
+                    shouldResumeFlag = AVAudioSession.InterruptionOptions(rawValue: optionsRaw).contains(.shouldResume)
+                } else {
+                    shouldResumeFlag = false
+                }
+                // Resume automatically if playback was active (even when Camera omits .shouldResume)
+                if shouldResumeFlag || self.wasPlayingBeforeInterruption {
+                    self.wasPlayingBeforeInterruption = false
+                    self.configureAudioSession()
+                    if !self.engine.isRunning {
+                        self.engine.prepare()
+                        try? self.engine.start()
                     }
+                    self.resumeOrStart()
                 }
             @unknown default:
                 break

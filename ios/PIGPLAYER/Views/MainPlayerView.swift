@@ -452,6 +452,15 @@ struct MainPlayerView: View {
                         .font(.system(size: 12.5, weight: .semibold, design: .rounded))
                         .foregroundColor(PigTheme.textSecondary)
                         .lineLimit(1)
+
+                    if !audio.currentAudioFormatLabel.isEmpty {
+                        Text(audio.currentAudioFormatLabel)
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .foregroundColor(PigTheme.textMuted)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color.black.opacity(0.35)))
+                    }
                 }
 
                 Spacer(minLength: 0)

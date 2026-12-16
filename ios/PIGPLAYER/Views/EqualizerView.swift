@@ -276,11 +276,11 @@ struct EqualizerView: View {
                         .padding(14)
                         .background(panelBackground)
 
-                        // Bass Boost & Anti-Clip Limiter
+                        // Bass Boost, Sub-sonic Filter & Anti-Clip Limiter
                         VStack(spacing: 14) {
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack {
-                                    Label("BASS BOOST (Subgrave 70Hz)", systemImage: "speaker.wave.3.fill")
+                                    Label("BASS BOOST (Grave Firme 60Hz)", systemImage: "speaker.wave.3.fill")
                                         .font(.system(size: 13, weight: .bold))
                                         .foregroundColor(.white)
                                     Spacer()
@@ -296,12 +296,26 @@ struct EqualizerView: View {
 
                             Divider().background(PigTheme.borderSubtle)
 
-                            Toggle(isOn: $audio.antiClipEnabled) {
+                            Toggle(isOn: $audio.subsonicFilterEnabled) {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text("Limiter Anti-Clip (Proteção)")
+                                    Text("Filtro Sub-sônico (Corte 30 Hz)")
                                         .font(.system(size: 14, weight: .bold))
                                         .foregroundColor(.white)
-                                    Text("Evita distorção quando você aumenta muitas bandas no Equalizador ou Bass Boost.")
+                                    Text("Remove vibrações abaixo de 30 Hz para um grave mais limpo e sem sujar o falante.")
+                                        .font(.system(size: 11))
+                                        .foregroundColor(PigTheme.textSecondary)
+                                }
+                            }
+                            .tint(PigTheme.fireOrange)
+
+                            Divider().background(PigTheme.borderSubtle)
+
+                            Toggle(isOn: $audio.antiClipEnabled) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Limiter Anti-Clip (Proteção Hi-Fi)")
+                                        .font(.system(size: 14, weight: .bold))
+                                        .foregroundColor(.white)
+                                    Text("Ativa automaticamente ao reforçar bandas no EQ, mantendo dinâmica pura em FLAT.")
                                         .font(.system(size: 11))
                                         .foregroundColor(PigTheme.textSecondary)
                                 }
