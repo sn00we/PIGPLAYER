@@ -566,46 +566,73 @@ html, body {
   font-variant-numeric: tabular-nums;
 }
 
-.gain-readout strong {
-  font-size: 19px;
-  font-weight: 900;
-}
-
-.gain-readout strong.boosted { color: var(--gold); }
-.gain-readout strong.muted-text { font-size: 13px; color: var(--red); letter-spacing: 0.6px; }
-.gain-readout small { font-size: 11px; font-weight: 700; color: var(--dim); }
-
-.gain-controls-row {
+.gain-top-actions {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
 }
 
-.deck-square-btn, .deck-zero-btn {
-  height: 36px;
+.deck-mute-pill {
+  height: 34px;
+  padding: 0 12px;
   border-radius: 10px;
   background: var(--bg-surface);
   border: 1px solid var(--border);
   color: #fff;
   font-family: inherit;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.6px;
   display: flex;
   align-items: center;
-  justify-content: center;
+  gap: 5px;
   cursor: pointer;
 }
 
-.deck-square-btn { width: 40px; }
-.deck-square-btn.muted {
+.deck-mute-pill.muted {
   background: var(--red);
-  border-color: rgba(255, 255, 255, 0.35);
-  box-shadow: 0 0 12px rgba(255, 56, 61, 0.5);
+  border-color: rgba(255, 255, 255, 0.4);
+  box-shadow: 0 0 12px rgba(255, 56, 61, 0.55);
 }
 
+.vu-deck-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.vu-scale-full {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  text-align: center;
+  font-size: 8.5px;
+  font-weight: 700;
+  color: var(--dim);
+}
+
+.vu-scale-full .zero { color: var(--amber); }
+.vu-scale-full .hot { color: rgba(255, 90, 0, 0.85); }
+
+.gain-readout strong {
+  font-size: 27px;
+  font-weight: 900;
+}
+
+.gain-readout strong.boosted { color: var(--gold); }
+.gain-readout strong.muted-text { font-size: 22px; color: var(--red); letter-spacing: 0.8px; }
+.gain-readout small { font-size: 12px; font-weight: 700; color: var(--muted); }
+
 .deck-zero-btn {
-  width: 44px;
-  font-size: 10.5px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  font-family: inherit;
+  font-size: 11px;
   font-weight: 900;
   color: var(--muted);
+  cursor: pointer;
 }
 .deck-zero-btn.active {
   color: var(--amber);
@@ -614,8 +641,8 @@ html, body {
 
 .h-fader-wrap {
   position: relative;
-  flex: 1;
-  height: 36px;
+  width: 100%;
+  height: 44px;
   display: flex;
   align-items: center;
   cursor: ew-resize;
@@ -624,53 +651,71 @@ html, body {
 
 .h-fader-slot {
   position: absolute;
-  left: 0;
-  right: 0;
+  left: 6px;
+  right: 6px;
   height: 8px;
   border-radius: 6px;
-  background: #050507;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: linear-gradient(180deg, #020204, #14141a);
+  box-shadow: inset 0 1px 4px #000, 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
 
 .h-fader-fill {
   position: absolute;
-  left: 0;
-  height: 8px;
-  width: 80%;
-  border-radius: 6px;
+  left: 6px;
+  height: 4px;
+  width: 72%;
+  border-radius: 4px;
   background: linear-gradient(90deg, var(--fire), var(--amber));
-  box-shadow: 0 0 8px rgba(255, 90, 0, 0.45);
+  box-shadow: 0 0 7px rgba(255, 90, 0, 0.65);
 }
 
 .h-fader-zero {
   position: absolute;
-  left: 72.7%;
+  left: 69.1%;
   width: 2px;
-  height: 18px;
-  background: var(--gold);
-  opacity: 0.85;
+  height: 28px;
+  background: var(--amber);
+  opacity: 0.8;
 }
 
-.h-fader-thumb {
+.h-metallic-knob {
   position: absolute;
-  left: 80%;
-  width: 26px;
-  height: 30px;
+  left: 72.7%;
+  width: 54px;
+  height: 38px;
   transform: translateX(-50%);
-  border-radius: 8px;
-  background: linear-gradient(180deg, #52525c 0%, #26262d 50%, #3d3d46 100%);
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.8);
+  border-radius: 7px;
+  background: linear-gradient(
+    90deg,
+    #dce4f2 0%,
+    #5d6678 26%,
+    #aeb7c7 49%,
+    #e6ecf7 74%,
+    #454c5c 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.52);
+  box-shadow:
+    0 7px 14px rgba(0, 0, 0, 0.88),
+    inset 8px 0 10px rgba(0, 0, 0, 0.25),
+    inset -8px 0 10px rgba(0, 0, 0, 0.34);
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
-.h-fader-thumb span {
+.h-metallic-knob.hot {
+  border-color: rgba(255, 56, 61, 0.9);
+}
+
+.h-metallic-line {
   width: 3px;
-  height: 16px;
-  border-radius: 2px;
-  background: var(--amber);
+  height: 30px;
+  background: #10131c;
+  box-shadow: 1px 0 0 rgba(255, 255, 255, 0.45);
+}
+
+.h-metallic-knob.hot .h-metallic-line {
+  background: var(--red);
 }
 
 /* Floating 4-Tab Bar */
