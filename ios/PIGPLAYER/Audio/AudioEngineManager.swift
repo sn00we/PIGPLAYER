@@ -19,10 +19,10 @@ final class AudioEngineManager: ObservableObject {
     @Published var lastError: String?
 
     // MARK: - Mixer & Metering State
-    /// Gain in decibels from -40 dB to +10 dB.
+    /// Gain in decibels from -40 dB to +15 dB.
     @Published var faderDB: Float = 0.0 {
         didSet {
-            let clamped = max(-40.0, min(10.0, faderDB))
+            let clamped = max(-40.0, min(15.0, faderDB))
             if clamped != faderDB {
                 faderDB = clamped
                 return

@@ -8,7 +8,7 @@ on:
 jobs:
   build-ipa:
     name: Compilar PIGPLAYER para iPhone (.ipa)
-    runs-on: macos-15
+    runs-on: macos-14
 
     steps:
       - name: Baixar código do repositório

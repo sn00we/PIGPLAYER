@@ -13,7 +13,7 @@
 
   const VU_SEGMENTS = 26;
   const MIN_DB = -40;
-  const MAX_DB = 10;
+  const MAX_DB = 15;
 
   let folders = [];
   let activeFolderView = null;
@@ -55,6 +55,9 @@
   const ambientGlow = document.getElementById('ambientGlow');
   const dbValueEl = document.getElementById('dbValue');
   const dbUnitEl = document.getElementById('dbUnit');
+  const gainDeck = document.getElementById('gainDeck');
+  const overdriveAlert = document.getElementById('overdriveAlert');
+  const overdriveAlertText = document.getElementById('overdriveAlertText');
   const gainDot = document.getElementById('gainDot');
   const faderArea = document.getElementById('faderArea');
   const faderKnob = document.getElementById('faderKnob');
@@ -308,12 +311,25 @@
   // Horizontal Gain Deck Interaction
   function updateFaderUI() {
     const pct = ((faderDB - MIN_DB) / (MAX_DB - MIN_DB)) * 100;
+    const isOver = !isMuted && faderDB > 0;
+    const isExtreme = !isMuted && faderDB >= 8;
+
     faderKnob.style.left = `${pct}%`;
     faderFill.style.width = `${pct}%`;
     faderFill.style.opacity = isMuted ? '0.22' : '1';
-    gainDot.classList.toggle('muted', isMuted);
+    faderFill.style.background = isExtreme
+      ? 'linear-gradient(90deg, #ff5a00, #ff2a32)'
+      : 'linear-gradient(90deg, #ff5a00, #ff951e)';
+
+    gainDot.classList.toggle('muted', isMuted || isOver);
     btnMute.classList.toggle('muted', isMuted);
     btnZeroDB.classList.toggle('active', Math.round(faderDB) === 0);
+
+    gainDeck.classList.toggle('overdrive', isOver && !isExtreme);
+    gainDeck.classList.toggle('extreme', isExtreme);
+    overdriveAlert.hidden = !isOver;
+    overdriveAlert.classList.toggle('extreme', isExtreme);
+    overdriveAlertText.textContent = isExtreme ? 'CUIDADO!! GANHO EXTREMO' : 'CUIDADO!! ACIMA DE 0 dB';
 
     if (isMuted) {
       dbValueEl.textContent = 'SILENCIADO';
@@ -322,7 +338,7 @@
     } else {
       const rounded = Math.round(faderDB);
       dbValueEl.textContent = rounded > 0 ? `+${rounded}` : `${rounded}`;
-      dbValueEl.className = rounded > 0 ? 'boosted' : '';
+      dbValueEl.className = isExtreme ? 'muted-text' : (rounded > 0 ? 'boosted' : '');
       dbUnitEl.hidden = false;
     }
     applyFaderToAudio();

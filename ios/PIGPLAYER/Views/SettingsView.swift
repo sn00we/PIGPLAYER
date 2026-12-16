@@ -46,7 +46,7 @@ struct SettingsView: View {
                             }
                         }
 
-                        Toggle("Limiter Anti-Clip (Ganho +10 dB)", isOn: $audio.antiClipEnabled)
+                        Toggle("Limiter Anti-Clip (Ganho +15 dB)", isOn: $audio.antiClipEnabled)
                             .tint(PigTheme.fireOrange)
 
                         Toggle("Manter Tela Sempre Ligada", isOn: $audio.keepScreenAwake)

@@ -8,7 +8,7 @@ struct VUMeterView: View {
     let style: VUMeterStyle
 
     private let segmentCount = 26
-    private let scaleMarks = ["-40", "-24", "-12", "-6", "0", "+5", "+10"]
+    private let scaleMarks = ["-40", "-24", "-12", "-6", "0", "+6", "+15"]
 
     var body: some View {
         VStack(spacing: 6) {

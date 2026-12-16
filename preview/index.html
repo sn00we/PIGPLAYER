@@ -73,7 +73,7 @@
               <div class="vu-strip" id="vuLeft"></div>
             </div>
             <div class="vu-scale">
-              <span>-40</span><span>-24</span><span>-12</span><span>-6</span><span class="zero">0</span><span>+5</span><span>+10</span>
+              <span>-40</span><span>-24</span><span>-12</span><span>-6</span><span class="zero">0</span><span>+6</span><span>+15</span>
             </div>
             <div class="vu-row">
               <span class="vu-ch">R</span>
@@ -127,8 +127,14 @@
             </div>
           </div>
 
-          <!-- Horizontal Gain / dB Deck + MUTE + 0 dB -->
-          <div class="gain-deck">
+          <!-- Horizontal Gain / dB Deck + Animated Overdrive Warning + MUTE + 0 dB -->
+          <div class="gain-deck" id="gainDeck">
+            <div class="overdrive-alert" id="overdriveAlert" hidden>
+              <span class="alert-emoji">🔥🔊</span>
+              <span class="alert-text" id="overdriveAlertText">CUIDADO!! ACIMA DE 0 dB</span>
+              <span class="alert-emoji">🔊🔥</span>
+            </div>
+
             <div class="gain-header">
               <div class="gain-title-wrap">
                 <span class="gain-dot" id="gainDot"></span>
