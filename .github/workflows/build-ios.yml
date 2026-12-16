@@ -1,0 +1,58 @@
+name: Build PIGPLAYER iOS (.ipa)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    name: Compilar PIGPLAYER para iPhone (.ipa)
+    runs-on: macos-15
+
+    steps:
+      - name: Baixar código do repositório
+        uses: actions/checkout@v4
+
+      - name: Instalar XcodeGen
+        run: brew install xcodegen
+
+      - name: Gerar projeto Xcode (PIGPLAYER.xcodeproj)
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Compilar PIGPLAYER (Release / iPhoneOS)
+        working-directory: ios
+        run: |
+          xcodebuild \
+            -project PIGPLAYER.xcodeproj \
+            -scheme PIGPLAYER \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            build
+
+      - name: Empacotar PIGPLAYER.ipa
+        working-directory: ios
+        run: |
+          APP_PATH="build/Build/Products/Release-iphoneos/PIGPLAYER.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "Erro: PIGPLAYER.app não encontrado em $APP_PATH"
+            exit 1
+          fi
+          mkdir -p dist/Payload
+          cp -R "$APP_PATH" dist/Payload/
+          cd dist
+          zip -r -q PIGPLAYER.ipa Payload
+          ls -lh PIGPLAYER.ipa
+
+      - name: Disponibilizar PIGPLAYER.ipa para download
+        uses: actions/upload-artifact@v4
+        with:
+          name: PIGPLAYER-iOS-IPA
+          path: ios/dist/PIGPLAYER.ipa
+          retention-days: 30
