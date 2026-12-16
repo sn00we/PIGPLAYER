@@ -19,6 +19,7 @@ private struct CachedFolder: Codable {
     let relativePath: String
     let path: String
     let tracks: [CachedTrack]
+    let modifiedDate: TimeInterval?
 }
 
 /// Manages the user's selected iPhone music folder with:
@@ -30,8 +31,17 @@ final class FolderLibraryManager: ObservableObject {
     @Published var folders: [MusicFolder] = []
     @Published var rootFolderName: String?
     @Published var isScanning: Bool = false
+    @Published var isRefreshing: Bool = false
     @Published var statusMessage: String?
+    @Published var lastRefreshSummary: String?
     @Published var favoriteTrackIDs: Set<String> = []
+    @Published var playlists: [UserPlaylist] = []
+    @Published var sortMode: FolderSortMode = .recentFirst {
+        didSet {
+            UserDefaults.standard.set(sortMode.rawValue, forKey: sortModeKey)
+            applyCurrentSort()
+        }
+    }
 
     /// Notifies AudioEngineManager once folders are loaded so the last session can be restored.
     var onLibraryLoaded: (([MusicFolder]) -> Void)?
@@ -43,12 +53,19 @@ final class FolderLibraryManager: ObservableObject {
 
     private let bookmarkKey = "pigplayer_root_folder_bookmark"
     private let favoritesKey = "pigplayer_favorite_track_ids"
+    private let playlistsKey = "pigplayer_user_playlists"
+    private let sortModeKey = "pigplayer_folder_sort_mode"
     private let scanQueue = DispatchQueue(label: "com.pigplayer.library.scan", qos: .userInitiated)
     private let metadataQueue = DispatchQueue(label: "com.pigplayer.library.metadata", qos: .utility)
     private var artworkCache: [String: Data] = [:]
 
     init() {
+        if let rawSort = UserDefaults.standard.string(forKey: sortModeKey),
+           let parsed = FolderSortMode(rawValue: rawSort) {
+            sortMode = parsed
+        }
         loadFavorites()
+        loadPlaylists()
         loadCacheInstantly()
     }
 
@@ -122,6 +139,66 @@ final class FolderLibraryManager: ObservableObject {
         }
     }
 
+    // MARK: - Custom Playlists
+    func createPlaylist(name: String, initialTrack: Track? = nil) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let ids = initialTrack.map { [$0.id] } ?? []
+        let created = UserPlaylist(
+            id: UUID().uuidString,
+            name: trimmed,
+            trackIDs: ids,
+            createdAt: Date()
+        )
+        playlists.insert(created, at: 0)
+        persistPlaylists()
+    }
+
+    func deletePlaylist(_ playlist: UserPlaylist) {
+        playlists.removeAll { $0.id == playlist.id }
+        persistPlaylists()
+    }
+
+    func addTrack(_ track: Track, to playlistID: String) -> Bool {
+        guard let idx = playlists.firstIndex(where: { $0.id == playlistID }) else { return false }
+        if !playlists[idx].trackIDs.contains(track.id) {
+            playlists[idx].trackIDs.append(track.id)
+            persistPlaylists()
+            return true
+        }
+        return false
+    }
+
+    func removeTrack(_ track: Track, from playlistID: String) {
+        guard let idx = playlists.firstIndex(where: { $0.id == playlistID }) else { return }
+        playlists[idx].trackIDs.removeAll { $0 == track.id }
+        persistPlaylists()
+    }
+
+    func tracks(for playlist: UserPlaylist) -> [Track] {
+        var lookup: [String: Track] = [:]
+        for folder in folders {
+            for t in folder.tracks {
+                lookup[t.id] = t
+            }
+        }
+        return playlist.trackIDs.compactMap { lookup[$0] }
+    }
+
+    private func loadPlaylists() {
+        guard let data = UserDefaults.standard.data(forKey: playlistsKey),
+              let decoded = try? JSONDecoder().decode([UserPlaylist].self, from: data) else {
+            return
+        }
+        playlists = decoded
+    }
+
+    private func persistPlaylists() {
+        if let encoded = try? JSONEncoder().encode(playlists) {
+            UserDefaults.standard.set(encoded, forKey: playlistsKey)
+        }
+    }
+
     // MARK: - Disk Cache (Instant Startup)
     private func loadCacheInstantly() {
         guard let data = try? Data(contentsOf: Self.cacheFileURL),
@@ -147,12 +224,13 @@ final class FolderLibraryManager: ObservableObject {
                 name: cf.name,
                 relativePath: cf.relativePath,
                 url: URL(fileURLWithPath: cf.path),
-                tracks: tracks
+                tracks: tracks,
+                modifiedDate: cf.modifiedDate.map { Date(timeIntervalSince1970: $0) } ?? .distantPast
             )
         }
 
         if !hydrated.isEmpty {
-            self.folders = hydrated
+            self.folders = Self.sortFolders(hydrated, by: sortMode)
         }
     }
 
@@ -173,11 +251,32 @@ final class FolderLibraryManager: ObservableObject {
                         folderName: t.folderName,
                         duration: t.duration
                     )
-                }
+                },
+                modifiedDate: f.modifiedDate.timeIntervalSince1970
             )
         }
         if let encoded = try? JSONEncoder().encode(payload) {
             try? encoded.write(to: Self.cacheFileURL, options: .atomic)
+        }
+    }
+
+    private func applyCurrentSort() {
+        folders = Self.sortFolders(folders, by: sortMode)
+    }
+
+    private static func sortFolders(_ list: [MusicFolder], by mode: FolderSortMode) -> [MusicFolder] {
+        switch mode {
+        case .recentFirst:
+            return list.sorted {
+                if $0.modifiedDate != $1.modifiedDate {
+                    return $0.modifiedDate > $1.modifiedDate
+                }
+                return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            }
+        case .alphabetical:
+            return list.sorted {
+                $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            }
         }
     }
 
@@ -269,6 +368,70 @@ final class FolderLibraryManager: ObservableObject {
     }
 
     // MARK: - Ultra-Fast Recursive Folder Scan (Filename-First)
+    /// Re-validates the saved root folder bookmark (if needed) and scans for newly downloaded
+    /// folders/tracks without ever asking the user to pick the root folder again.
+    func refreshSavedRootFolder(showSummary: Bool = true, completion: (() -> Void)? = nil) {
+        if activeRootURL == nil, let data = UserDefaults.standard.data(forKey: bookmarkKey) {
+            var isStale = false
+            if let resolved = try? URL(
+                resolvingBookmarkData: data,
+                options: [],
+                relativeTo: nil,
+                bookmarkDataIsStale: &isStale
+            ), resolved.startAccessingSecurityScopedResource() {
+                activeRootURL = resolved
+                DispatchQueue.main.async {
+                    self.rootFolderName = resolved.lastPathComponent
+                }
+            }
+        }
+
+        let previousFolderCount = folders.count
+        let previousTrackCount = totalTrackCount
+
+        DispatchQueue.main.async {
+            self.isRefreshing = true
+            if showSummary {
+                self.lastRefreshSummary = nil
+            }
+        }
+
+        scanAllSources { [weak self] in
+            guard let self = self else {
+                completion?()
+                return
+            }
+            DispatchQueue.main.async {
+                self.isRefreshing = false
+                if showSummary {
+                    let diffFolders = self.folders.count - previousFolderCount
+                    let diffTracks = self.totalTrackCount - previousTrackCount
+                    if diffFolders > 0 || diffTracks > 0 {
+                        var parts: [String] = []
+                        if diffFolders > 0 {
+                            parts.append("+\(diffFolders) pasta\(diffFolders == 1 ? "" : "s")")
+                        }
+                        if diffTracks > 0 {
+                            parts.append("+\(diffTracks) música\(diffTracks == 1 ? "" : "s")")
+                        }
+                        self.lastRefreshSummary = "Atualizado! \(parts.joined(separator: " • "))"
+                    } else {
+                        self.lastRefreshSummary = "Tudo atualizado (\(self.folders.count) pastas • \(self.totalTrackCount) músicas)"
+                    }
+
+                    // Auto-hide feedback banner after 3.5 seconds.
+                    let snapshot = self.lastRefreshSummary
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) {
+                        if self.lastRefreshSummary == snapshot {
+                            self.lastRefreshSummary = nil
+                        }
+                    }
+                }
+                completion?()
+            }
+        }
+    }
+
     func scanAllSources(completion: (() -> Void)? = nil) {
         let shouldShowSpinner = folders.isEmpty
         DispatchQueue.main.async {
@@ -309,16 +472,14 @@ final class FolderLibraryManager: ObservableObject {
             )
             discovered.append(contentsOf: localFolders)
 
-            discovered.sort {
-                $0.name.localizedStandardCompare($1.name) == .orderedAscending
-            }
+            let sorted = Self.sortFolders(discovered, by: self.sortMode)
 
-            self.saveCache(discovered)
+            self.saveCache(sorted)
 
             DispatchQueue.main.async {
-                self.folders = discovered
+                self.folders = sorted
                 self.isScanning = false
-                self.onLibraryLoaded?(discovered)
+                self.onLibraryLoaded?(sorted)
                 completion?()
             }
         }
@@ -327,7 +488,7 @@ final class FolderLibraryManager: ObservableObject {
     /// Async wrapper for SwiftUI `.refreshable` pull-to-refresh.
     func refreshAsync() async {
         await withCheckedContinuation { continuation in
-            scanAllSources {
+            refreshSavedRootFolder(showSummary: true) {
                 continuation.resume()
             }
         }
@@ -343,7 +504,8 @@ final class FolderLibraryManager: ObservableObject {
         guard fm.fileExists(atPath: rootURL.path) else { return [] }
 
         var folderMap: [URL: [URL]] = [:]
-        let keys: [URLResourceKey] = [.isRegularFileKey, .isHiddenKey]
+        var latestDateMap: [URL: Date] = [:]
+        let keys: [URLResourceKey] = [.isRegularFileKey, .isHiddenKey, .contentModificationDateKey]
 
         if let enumerator = fm.enumerator(
             at: rootURL,
@@ -359,6 +521,13 @@ final class FolderLibraryManager: ObservableObject {
 
                 let parentDir = fileURL.deletingLastPathComponent()
                 folderMap[parentDir, default: []].append(fileURL)
+                if let modDate = values?.contentModificationDate {
+                    if let currentLatest = latestDateMap[parentDir] {
+                        if modDate > currentLatest { latestDateMap[parentDir] = modDate }
+                    } else {
+                        latestDateMap[parentDir] = modDate
+                    }
+                }
             }
         }
 
@@ -384,6 +553,9 @@ final class FolderLibraryManager: ObservableObject {
                 return Self.buildFastTrack(from: url, folderName: folderDisplayName)
             }
 
+            let dirMod = (try? dirURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            let bestDate = max(dirMod, latestDateMap[dirURL] ?? .distantPast)
+
             if !tracks.isEmpty {
                 result.append(
                     MusicFolder(
@@ -391,7 +563,8 @@ final class FolderLibraryManager: ObservableObject {
                         name: folderDisplayName,
                         relativePath: relPath,
                         url: dirURL,
-                        tracks: tracks
+                        tracks: tracks,
+                        modifiedDate: bestDate
                     )
                 )
             }

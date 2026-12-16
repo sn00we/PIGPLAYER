@@ -40,5 +40,6 @@ targets:
       - sdk: AVFoundation.framework
       - sdk: MediaPlayer.framework
       - sdk: AudioToolbox.framework
+      - sdk: Accelerate.framework
       - sdk: Network.framework
       - sdk: UniformTypeIdentifiers.framework

@@ -2,6 +2,7 @@ import AVFoundation
 import AudioToolbox
 import Combine
 import Foundation
+import SwiftUI
 import UIKit
 
 /// Core audio processor for PIGPLAYER: playback, 10-band graphic EQ + bass boost,
@@ -18,22 +19,28 @@ final class AudioEngineManager: ObservableObject {
     @Published var repeatMode: RepeatMode = .all
     @Published var lastError: String?
 
-    // MARK: - Mixer & Metering State
-    /// Gain in decibels from -40 dB to +15 dB.
-    @Published var faderDB: Float = 0.0 {
+    // MARK: - Volume & Metering State
+    /// Clean master volume from 0% to 100% (mapped smoothly up to 0 dB max — zero overdrive distortion).
+    @Published var volumePercent: Float = 100.0 {
         didSet {
-            let clamped = max(-40.0, min(15.0, faderDB))
-            if clamped != faderDB {
-                faderDB = clamped
+            let clamped = max(0.0, min(100.0, volumePercent))
+            if clamped != volumePercent {
+                volumePercent = clamped
                 return
             }
-            UserDefaults.standard.set(faderDB, forKey: StorageKeys.faderDB)
-            applyFaderGain()
+            UserDefaults.standard.set(volumePercent, forKey: StorageKeys.volumePercent)
+            applyVolumeGain()
         }
     }
 
+    /// Equivalent dB readout for the current 0...100% volume (-40 dB ... 0 dB).
+    var currentVolumeDB: Float {
+        guard !isMuted && volumePercent > 0.5 else { return -40.0 }
+        return -40.0 + (volumePercent / 100.0) * 40.0
+    }
+
     @Published var isMuted: Bool = false {
-        didSet { applyFaderGain() }
+        didSet { applyVolumeGain() }
     }
 
     /// Normalized stereo output levels (0.0 ... 1.0) and peak-hold levels for the LED VU Meter.
@@ -41,6 +48,8 @@ final class AudioEngineManager: ObservableObject {
     @Published var rightLevel: Float = 0.0
     @Published var leftPeak: Float = 0.0
     @Published var rightPeak: Float = 0.0
+    /// 20-band real-time FFT spectrum (computed only when showSpectrumFFT is enabled in Settings).
+    @Published var spectrumBands: [Float] = Array(repeating: 0.0, count: 20)
 
     // MARK: - Equalizer & Audio Options
     @Published var eqEnabled: Bool = true {
@@ -55,6 +64,9 @@ final class AudioEngineManager: ObservableObject {
             UserDefaults.standard.set(selectedPreset.rawValue, forKey: StorageKeys.eqPreset)
         }
     }
+
+    @Published var customPresets: [CustomEQPreset] = []
+    @Published var activeCustomPresetID: String?
 
     @Published var bandGains: [Float] = Array(repeating: 0.0, count: 10) {
         didSet {
@@ -71,6 +83,34 @@ final class AudioEngineManager: ObservableObject {
         }
     }
 
+    /// One-tap Pioneer-style Loudness contour (+5.5 dB low shelf + +4.5 dB high shelf).
+    @Published var loudnessEnabled: Bool = false {
+        didSet {
+            UserDefaults.standard.set(loudnessEnabled, forKey: StorageKeys.loudness)
+            applyEqualizerSettings()
+        }
+    }
+
+    /// Live Stage / Trio Elétrico spatial reverb mode & wet intensity (0% ... 60%).
+    @Published var liveReverbMode: LiveReverbMode = .off {
+        didSet {
+            UserDefaults.standard.set(liveReverbMode.rawValue, forKey: StorageKeys.reverbMode)
+            applyLiveReverbSettings()
+        }
+    }
+
+    @Published var liveReverbMix: Float = 28.0 {
+        didSet {
+            let clamped = max(0.0, min(60.0, liveReverbMix))
+            if clamped != liveReverbMix {
+                liveReverbMix = clamped
+                return
+            }
+            UserDefaults.standard.set(liveReverbMix, forKey: StorageKeys.reverbMix)
+            applyLiveReverbSettings()
+        }
+    }
+
     @Published var antiClipEnabled: Bool = true {
         didSet {
             UserDefaults.standard.set(antiClipEnabled, forKey: StorageKeys.antiClip)
@@ -84,6 +124,17 @@ final class AudioEngineManager: ObservableObject {
         }
     }
 
+    // Custom 3-stop VU Meter colors (used when vuMeterStyle == .customColors)
+    @Published var vuCustomLowColor: Color = Color(hex: "#00E5FF") {
+        didSet { UserDefaults.standard.set(vuCustomLowColor.toHexString(), forKey: StorageKeys.vuCustomLow) }
+    }
+    @Published var vuCustomMidColor: Color = Color(hex: "#9D4EDD") {
+        didSet { UserDefaults.standard.set(vuCustomMidColor.toHexString(), forKey: StorageKeys.vuCustomMid) }
+    }
+    @Published var vuCustomHighColor: Color = Color(hex: "#FF2A6D") {
+        didSet { UserDefaults.standard.set(vuCustomHighColor.toHexString(), forKey: StorageKeys.vuCustomHigh) }
+    }
+
     @Published var keepScreenAwake: Bool = true {
         didSet {
             UserDefaults.standard.set(keepScreenAwake, forKey: StorageKeys.keepAwake)
@@ -93,14 +144,57 @@ final class AudioEngineManager: ObservableObject {
         }
     }
 
+    // MARK: - Optional Visuals & Theme (Controlled in Settings for a clean default UI)
+    @Published var showSpectrumFFT: Bool = false {
+        didSet {
+            UserDefaults.standard.set(showSpectrumFFT, forKey: StorageKeys.showSpectrumFFT)
+            if !showSpectrumFFT {
+                spectrumBands = Array(repeating: 0.0, count: 20)
+            }
+        }
+    }
+
+    @Published var spectrumColorStyle: VUMeterStyle = .fireAmber {
+        didSet { UserDefaults.standard.set(spectrumColorStyle.rawValue, forKey: StorageKeys.fftStyle) }
+    }
+    @Published var fftCustomLowColor: Color = Color(hex: "#00F5D4") {
+        didSet { UserDefaults.standard.set(fftCustomLowColor.toHexString(), forKey: StorageKeys.fftCustomLow) }
+    }
+    @Published var fftCustomMidColor: Color = Color(hex: "#FF9500") {
+        didSet { UserDefaults.standard.set(fftCustomMidColor.toHexString(), forKey: StorageKeys.fftCustomMid) }
+    }
+    @Published var fftCustomHighColor: Color = Color(hex: "#FF006E") {
+        didSet { UserDefaults.standard.set(fftCustomHighColor.toHexString(), forKey: StorageKeys.fftCustomHigh) }
+    }
+
+    @Published var showMiniPlayer: Bool = false {
+        didSet {
+            UserDefaults.standard.set(showMiniPlayer, forKey: StorageKeys.showMiniPlayer)
+        }
+    }
+
+    @Published var colorTheme: AppColorTheme = .fireOrange {
+        didSet {
+            PigTheme.active = colorTheme
+            UserDefaults.standard.set(colorTheme.rawValue, forKey: StorageKeys.colorTheme)
+        }
+    }
+
+    // MARK: - Sleep Timer
+    @Published var sleepTimerRemaining: TimeInterval = 0
+    @Published var queueToastMessage: String?
+
     // MARK: - Private Audio Graph
     private let engine = AVAudioEngine()
     private let playerNode = AVAudioPlayerNode()
     private let inputMixer = AVAudioMixerNode()
-    private let eqNode = AVAudioUnitEQ(numberOfBands: 11)
+    // 10 graphic bands + 1 Bass Boost + 2 Loudness contour bands (low/high shelf)
+    private let eqNode = AVAudioUnitEQ(numberOfBands: 13)
+    private let reverbNode = AVAudioUnitReverb()
     private let faderMixer = AVAudioMixerNode()
     private let peakLimiter: AVAudioUnitEffect
     private let meterMixer = AVAudioMixerNode()
+    private let fftAnalyzer = FFTSpectrumAnalyzer()
 
     private var audioFile: AVAudioFile?
     private var fileSampleRate: Double = 44100
@@ -113,19 +207,36 @@ final class AudioEngineManager: ObservableObject {
     private var rightPeakHoldTicks: Int = 0
     private var sessionSaveTickCounter: Int = 0
     private var hasRestoredSession: Bool = false
+    private var sleepFadeMultiplier: Float = 1.0
+    private var isPausedWithScheduledBuffer: Bool = false
+    private var lastLoadedReverbMode: LiveReverbMode = .off
 
     private weak var libraryManager: FolderLibraryManager?
     private let nowPlaying = NowPlayingController()
 
     private enum StorageKeys {
-        static let faderDB = "pig_fader_db"
+        static let volumePercent = "pig_volume_percent"
         static let eqEnabled = "pig_eq_enabled"
         static let eqPreset = "pig_eq_preset"
         static let eqBands = "pig_eq_bands"
         static let bassBoost = "pig_bass_boost"
+        static let loudness = "pig_loudness"
+        static let reverbMode = "pig_reverb_mode"
+        static let reverbMix = "pig_reverb_mix"
+        static let customPresets = "pig_custom_eq_presets"
         static let antiClip = "pig_anti_clip"
         static let vuStyle = "pig_vu_style"
+        static let vuCustomLow = "pig_vu_custom_low"
+        static let vuCustomMid = "pig_vu_custom_mid"
+        static let vuCustomHigh = "pig_vu_custom_high"
         static let keepAwake = "pig_keep_awake"
+        static let showSpectrumFFT = "pig_show_spectrum_fft"
+        static let fftStyle = "pig_fft_style"
+        static let fftCustomLow = "pig_fft_custom_low"
+        static let fftCustomMid = "pig_fft_custom_mid"
+        static let fftCustomHigh = "pig_fft_custom_high"
+        static let showMiniPlayer = "pig_show_mini_player"
+        static let colorTheme = "pig_color_theme"
         static let lastTrackID = "pig_last_track_id"
         static let lastFolderID = "pig_last_folder_id"
         static let lastPosition = "pig_last_position"
@@ -163,8 +274,8 @@ final class AudioEngineManager: ObservableObject {
     // MARK: - Setup
     private func loadPersistedPreferences() {
         let defaults = UserDefaults.standard
-        if defaults.object(forKey: StorageKeys.faderDB) != nil {
-            faderDB = defaults.float(forKey: StorageKeys.faderDB)
+        if defaults.object(forKey: StorageKeys.volumePercent) != nil {
+            volumePercent = defaults.float(forKey: StorageKeys.volumePercent)
         }
         if defaults.object(forKey: StorageKeys.eqEnabled) != nil {
             eqEnabled = defaults.bool(forKey: StorageKeys.eqEnabled)
@@ -180,6 +291,20 @@ final class AudioEngineManager: ObservableObject {
         if defaults.object(forKey: StorageKeys.bassBoost) != nil {
             bassBoostDB = defaults.float(forKey: StorageKeys.bassBoost)
         }
+        if defaults.object(forKey: StorageKeys.loudness) != nil {
+            loudnessEnabled = defaults.bool(forKey: StorageKeys.loudness)
+        }
+        if let rawRev = defaults.string(forKey: StorageKeys.reverbMode),
+           let parsedRev = LiveReverbMode(rawValue: rawRev) {
+            liveReverbMode = parsedRev
+        }
+        if defaults.object(forKey: StorageKeys.reverbMix) != nil {
+            liveReverbMix = defaults.float(forKey: StorageKeys.reverbMix)
+        }
+        if let presetData = defaults.data(forKey: StorageKeys.customPresets),
+           let decoded = try? JSONDecoder().decode([CustomEQPreset].self, from: presetData) {
+            customPresets = decoded
+        }
         if defaults.object(forKey: StorageKeys.antiClip) != nil {
             antiClipEnabled = defaults.bool(forKey: StorageKeys.antiClip)
         }
@@ -187,8 +312,35 @@ final class AudioEngineManager: ObservableObject {
            let parsedStyle = VUMeterStyle(rawValue: rawStyle) {
             vuMeterStyle = parsedStyle
         }
+        if let hexLow = defaults.string(forKey: StorageKeys.vuCustomLow) {
+            vuCustomLowColor = Color(hex: hexLow)
+        }
+        if let hexMid = defaults.string(forKey: StorageKeys.vuCustomMid) {
+            vuCustomMidColor = Color(hex: hexMid)
+        }
+        if let hexHigh = defaults.string(forKey: StorageKeys.vuCustomHigh) {
+            vuCustomHighColor = Color(hex: hexHigh)
+        }
         if defaults.object(forKey: StorageKeys.keepAwake) != nil {
             keepScreenAwake = defaults.bool(forKey: StorageKeys.keepAwake)
+        }
+        if defaults.object(forKey: StorageKeys.showSpectrumFFT) != nil {
+            showSpectrumFFT = defaults.bool(forKey: StorageKeys.showSpectrumFFT)
+        }
+        if let rawFFTStyle = defaults.string(forKey: StorageKeys.fftStyle),
+           let parsedFFT = VUMeterStyle(rawValue: rawFFTStyle) {
+            spectrumColorStyle = parsedFFT
+        }
+        if let hex = defaults.string(forKey: StorageKeys.fftCustomLow) { fftCustomLowColor = Color(hex: hex) }
+        if let hex = defaults.string(forKey: StorageKeys.fftCustomMid) { fftCustomMidColor = Color(hex: hex) }
+        if let hex = defaults.string(forKey: StorageKeys.fftCustomHigh) { fftCustomHighColor = Color(hex: hex) }
+        if defaults.object(forKey: StorageKeys.showMiniPlayer) != nil {
+            showMiniPlayer = defaults.bool(forKey: StorageKeys.showMiniPlayer)
+        }
+        if let rawTheme = defaults.string(forKey: StorageKeys.colorTheme),
+           let parsedTheme = AppColorTheme(rawValue: rawTheme) {
+            colorTheme = parsedTheme
+            PigTheme.active = parsedTheme
         }
         DispatchQueue.main.async {
             UIApplication.shared.isIdleTimerDisabled = self.keepScreenAwake
@@ -209,6 +361,7 @@ final class AudioEngineManager: ObservableObject {
         engine.attach(playerNode)
         engine.attach(inputMixer)
         engine.attach(eqNode)
+        engine.attach(reverbNode)
         engine.attach(faderMixer)
         engine.attach(peakLimiter)
         engine.attach(meterMixer)
@@ -229,19 +382,34 @@ final class AudioEngineManager: ObservableObject {
         subBand.gain = bassBoostDB
         subBand.bypass = false
 
+        // Pioneer-style Loudness contour (low-shelf punch + crisp high-shelf air)
+        let loudLow = eqNode.bands[11]
+        loudLow.filterType = .lowShelf
+        loudLow.frequency = 85.0
+        loudLow.gain = loudnessEnabled ? 5.5 : 0.0
+        loudLow.bypass = false
+
+        let loudHigh = eqNode.bands[12]
+        loudHigh.filterType = .highShelf
+        loudHigh.frequency = 10000.0
+        loudHigh.gain = loudnessEnabled ? 4.5 : 0.0
+        loudHigh.bypass = false
+
         let stereoFormat = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2)
 
         // inputMixer automatically handles sample-rate / channel conversion from any audio file.
         engine.connect(playerNode, to: inputMixer, format: stereoFormat)
         engine.connect(inputMixer, to: eqNode, format: stereoFormat)
-        engine.connect(eqNode, to: faderMixer, format: stereoFormat)
+        engine.connect(eqNode, to: reverbNode, format: stereoFormat)
+        engine.connect(reverbNode, to: faderMixer, format: stereoFormat)
         engine.connect(faderMixer, to: peakLimiter, format: stereoFormat)
         engine.connect(peakLimiter, to: meterMixer, format: stereoFormat)
         engine.connect(meterMixer, to: engine.mainMixerNode, format: stereoFormat)
 
         peakLimiter.bypass = !antiClipEnabled
-        applyFaderGain()
+        applyVolumeGain()
         applyEqualizerSettings()
+        applyLiveReverbSettings()
         installVUMeterTap()
 
         engine.prepare()
@@ -266,6 +434,11 @@ final class AudioEngineManager: ObservableObject {
 
             let leftNorm = Self.rmsToNormalizedMeter(leftRMS)
             let rightNorm = Self.rmsToNormalizedMeter(rightRMS)
+            let computedSpectrum: [Float]? = self.showSpectrumFFT
+                ? ((self.isPlaying && !self.isMuted)
+                    ? self.fftAnalyzer.process(samples: channelData[0], frameCount: frameLength)
+                    : self.fftAnalyzer.reset())
+                : nil
 
             DispatchQueue.main.async {
                 if !self.isPlaying || self.isMuted {
@@ -278,6 +451,9 @@ final class AudioEngineManager: ObservableObject {
                     self.rightLevel = Self.smoothLevel(current: self.rightLevel, target: rightNorm)
                     self.updatePeakHold(level: self.leftLevel, peak: &self.leftPeak, holdTicks: &self.leftPeakHoldTicks)
                     self.updatePeakHold(level: self.rightLevel, peak: &self.rightPeak, holdTicks: &self.rightPeakHoldTicks)
+                }
+                if let bands = computedSpectrum {
+                    self.spectrumBands = bands
                 }
             }
         }
@@ -327,28 +503,73 @@ final class AudioEngineManager: ObservableObject {
         }
     }
 
-    // MARK: - Gain & Equalizer
-    private func applyFaderGain() {
-        if isMuted {
+    // MARK: - Clean Master Volume (0% - 100%, capped at 0 dB) & Equalizer
+    private func applyVolumeGain() {
+        // Cut output directly at mainMixerNode too when muted so PeakLimiter lookahead never lags.
+        engine.mainMixerNode.outputVolume = isMuted ? 0.0 : 1.0
+        if isMuted || volumePercent <= 0.1 {
             faderMixer.outputVolume = 0.0
-        } else if faderDB <= -39.9 {
-            faderMixer.outputVolume = 0.0
+            if isMuted {
+                leftLevel = 0
+                rightLevel = 0
+                leftPeak = 0
+                rightPeak = 0
+                if showSpectrumFFT {
+                    spectrumBands = Array(repeating: 0.0, count: 20)
+                }
+            }
         } else {
-            // Exact dB to linear gain conversion (-40 dB to +10 dB).
-            faderMixer.outputVolume = powf(10.0, faderDB / 20.0)
+            // Smooth audio taper capped strictly at 0 dB (linear 1.0) for clean, distortion-free output.
+            let db = -40.0 + (volumePercent / 100.0) * 40.0
+            let linear = min(1.0, powf(10.0, db / 20.0))
+            faderMixer.outputVolume = linear * sleepFadeMultiplier
         }
     }
 
     private func applyEqualizerSettings() {
-        eqNode.bypass = !eqEnabled
+        // Keep EQ active if either graphic EQ or Loudness is enabled.
+        eqNode.bypass = !(eqEnabled || loudnessEnabled)
         guard bandGains.count == 10 else { return }
         for idx in 0..<10 {
-            eqNode.bands[idx].gain = bandGains[idx]
+            eqNode.bands[idx].gain = eqEnabled ? bandGains[idx] : 0.0
         }
-        eqNode.bands[10].gain = bassBoostDB
+        eqNode.bands[10].gain = eqEnabled ? bassBoostDB : 0.0
+        eqNode.bands[11].gain = loudnessEnabled ? 5.5 : 0.0
+        eqNode.bands[12].gain = loudnessEnabled ? 4.5 : 0.0
+    }
+
+    private func applyLiveReverbSettings() {
+        switch liveReverbMode {
+        case .off:
+            reverbNode.wetDryMix = 0
+            reverbNode.bypass = true
+            lastLoadedReverbMode = .off
+        case .stage:
+            reverbNode.bypass = false
+            if lastLoadedReverbMode != .stage {
+                reverbNode.loadFactoryPreset(.mediumHall)
+                lastLoadedReverbMode = .stage
+            }
+            reverbNode.wetDryMix = liveReverbMix
+        case .trioEletrico:
+            reverbNode.bypass = false
+            if lastLoadedReverbMode != .trioEletrico {
+                reverbNode.loadFactoryPreset(.largeHall2)
+                lastLoadedReverbMode = .trioEletrico
+            }
+            reverbNode.wetDryMix = liveReverbMix
+        case .arena:
+            reverbNode.bypass = false
+            if lastLoadedReverbMode != .arena {
+                reverbNode.loadFactoryPreset(.cathedral)
+                lastLoadedReverbMode = .arena
+            }
+            reverbNode.wetDryMix = min(50.0, liveReverbMix)
+        }
     }
 
     func applyPreset(_ preset: EQPreset) {
+        activeCustomPresetID = nil
         selectedPreset = preset
         if preset != .custom {
             bandGains = preset.gains
@@ -358,9 +579,11 @@ final class AudioEngineManager: ObservableObject {
 
     func applyFlat() {
         eqEnabled = true
+        activeCustomPresetID = nil
         selectedPreset = .flat
         bandGains = EQPreset.flat.gains
         bassBoostDB = 0.0
+        loudnessEnabled = false
     }
 
     func setBandGain(index: Int, gain: Float) {
@@ -368,11 +591,110 @@ final class AudioEngineManager: ObservableObject {
         var updated = bandGains
         updated[index] = max(-12.0, min(12.0, gain))
         bandGains = updated
+        activeCustomPresetID = nil
         selectedPreset = .custom
+    }
+
+    func saveCustomPreset(name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let preset = CustomEQPreset(
+            id: UUID().uuidString,
+            name: trimmed,
+            gains: bandGains,
+            bassBoostDB: bassBoostDB,
+            loudnessEnabled: loudnessEnabled
+        )
+        customPresets.append(preset)
+        activeCustomPresetID = preset.id
+        selectedPreset = .custom
+        persistCustomPresets()
+    }
+
+    func applyCustomPreset(_ preset: CustomEQPreset) {
+        eqEnabled = true
+        bandGains = preset.gains
+        bassBoostDB = preset.bassBoostDB
+        loudnessEnabled = preset.loudnessEnabled
+        activeCustomPresetID = preset.id
+        selectedPreset = .custom
+    }
+
+    func deleteCustomPreset(_ preset: CustomEQPreset) {
+        customPresets.removeAll { $0.id == preset.id }
+        if activeCustomPresetID == preset.id {
+            activeCustomPresetID = nil
+        }
+        persistCustomPresets()
+    }
+
+    private func persistCustomPresets() {
+        if let encoded = try? JSONEncoder().encode(customPresets) {
+            UserDefaults.standard.set(encoded, forKey: StorageKeys.customPresets)
+        }
+    }
+
+    var activePresetDisplayName: String {
+        if let cid = activeCustomPresetID,
+           let custom = customPresets.first(where: { $0.id == cid }) {
+            return custom.name
+        }
+        return selectedPreset.rawValue
     }
 
     func toggleMute() {
         isMuted.toggle()
+    }
+
+    // MARK: - Queue Management ("Tocar a Seguir")
+    func playNextInQueue(_ track: Track) {
+        if queue.isEmpty {
+            play(track: track, inQueue: [track])
+            return
+        }
+        let insertIndex = min(queue.count, currentIndex + 1)
+        queue.insert(track, at: insertIndex)
+        showQueueToast("Próxima: \(track.title)")
+    }
+
+    func playFromQueue(at index: Int) {
+        guard index >= 0 && index < queue.count else { return }
+        currentIndex = index
+        loadAndStart(track: queue[index], startAt: 0)
+    }
+
+    func removeFromQueue(at offsets: IndexSet) {
+        for idx in offsets.sorted(by: >) {
+            guard idx != currentIndex && idx < queue.count else { continue }
+            queue.remove(at: idx)
+            if idx < currentIndex {
+                currentIndex -= 1
+            }
+        }
+    }
+
+    func moveQueueItems(from source: IndexSet, to destination: Int) {
+        let currentID = currentTrack?.id
+        queue.move(fromOffsets: source, toOffset: destination)
+        if let cid = currentID, let newIdx = queue.firstIndex(where: { $0.id == cid }) {
+            currentIndex = newIdx
+        }
+    }
+
+    private func showQueueToast(_ message: String) {
+        queueToastMessage = message
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) { [weak self] in
+            if self?.queueToastMessage == message {
+                self?.queueToastMessage = nil
+            }
+        }
+    }
+
+    // MARK: - Sleep Timer (Auto Pause with Smooth Fade-Out)
+    func setSleepTimer(minutes: Int) {
+        sleepFadeMultiplier = 1.0
+        applyVolumeGain()
+        sleepTimerRemaining = minutes > 0 ? TimeInterval(minutes * 60) : 0
     }
 
     // MARK: - Playback Controls
@@ -393,9 +715,17 @@ final class AudioEngineManager: ObservableObject {
     func pause() {
         guard isPlaying else { return }
         currentTime = computeElapsedSeconds()
-        seekFrameOffset = AVAudioFramePosition(currentTime * fileSampleRate)
         playerNode.pause()
         isPlaying = false
+        isPausedWithScheduledBuffer = true
+        // Instant visual meter drop on pause
+        leftLevel = 0
+        rightLevel = 0
+        leftPeak = 0
+        rightPeak = 0
+        if showSpectrumFFT {
+            spectrumBands = Array(repeating: 0.0, count: 20)
+        }
         saveLastSession()
         syncNowPlaying()
     }
@@ -406,6 +736,18 @@ final class AudioEngineManager: ObservableObject {
                let firstTrack = firstFolder.tracks.first {
                 play(track: firstTrack, inQueue: firstFolder.tracks)
             }
+            return
+        }
+
+        // Fast-path (<1ms): resume already-scheduled audio buffer directly without re-scheduling!
+        if isPausedWithScheduledBuffer && audioFile != nil {
+            if !engine.isRunning {
+                ensureEngineRunning()
+            }
+            playerNode.play()
+            isPlaying = true
+            isPausedWithScheduledBuffer = false
+            syncNowPlaying()
             return
         }
 
@@ -466,6 +808,7 @@ final class AudioEngineManager: ObservableObject {
         let clamped = max(0, min(duration, seconds))
         currentTime = clamped
         seekFrameOffset = AVAudioFramePosition(clamped * fileSampleRate)
+        isPausedWithScheduledBuffer = false
         let shouldContinuePlaying = isPlaying
         scheduleFromCurrentOffset(autoplay: shouldContinuePlaying)
         saveLastSession()
@@ -548,10 +891,42 @@ final class AudioEngineManager: ObservableObject {
         repeatMode = repeatMode.next
     }
 
+    // MARK: - Folder Switching (Pioneer FOLDER - / +)
+    func nextFolder() {
+        switchFolder(step: 1)
+    }
+
+    func previousFolder() {
+        switchFolder(step: -1)
+    }
+
+    private func switchFolder(step: Int) {
+        guard let folders = libraryManager?.folders, !folders.isEmpty else { return }
+
+        let currentFolderIdx: Int
+        if let current = currentTrack,
+           let match = folders.firstIndex(where: { folder in
+               folder.tracks.contains(where: { $0.id == current.id }) || folder.name == current.folderName
+           }) {
+            currentFolderIdx = match
+        } else {
+            currentFolderIdx = step > 0 ? -1 : 0
+        }
+
+        let count = folders.count
+        let targetIdx = ((currentFolderIdx + step) % count + count) % count
+        let targetFolder = folders[targetIdx]
+        guard let firstTrack = targetFolder.tracks.first else { return }
+
+        play(track: firstTrack, inQueue: targetFolder.tracks)
+        showQueueToast("📁 \(targetFolder.name)")
+    }
+
     private func stopPlayback() {
         playbackGeneration += 1
         playerNode.stop()
         isPlaying = false
+        isPausedWithScheduledBuffer = false
         currentTime = 0
         seekFrameOffset = 0
         syncNowPlaying()
@@ -560,6 +935,7 @@ final class AudioEngineManager: ObservableObject {
     // MARK: - Internal Scheduling
     private func loadAndStart(track: Track, startAt seconds: TimeInterval) {
         playbackGeneration += 1
+        isPausedWithScheduledBuffer = false
         playerNode.stop()
         releaseActiveSecurityScope()
 
@@ -624,8 +1000,10 @@ final class AudioEngineManager: ObservableObject {
             ensureEngineRunning()
             playerNode.play()
             isPlaying = true
+            isPausedWithScheduledBuffer = false
         } else {
             isPlaying = false
+            isPausedWithScheduledBuffer = true
         }
     }
 
@@ -673,6 +1051,19 @@ final class AudioEngineManager: ObservableObject {
                 self.rightLevel *= 0.65
                 self.leftPeak *= 0.78
                 self.rightPeak *= 0.78
+            }
+
+            // Sleep Timer countdown with 3-second smooth fade-out
+            if self.sleepTimerRemaining > 0 {
+                self.sleepTimerRemaining = max(0, self.sleepTimerRemaining - 0.25)
+                if self.sleepTimerRemaining <= 3.0 && self.sleepTimerRemaining > 0 {
+                    self.sleepFadeMultiplier = Float(self.sleepTimerRemaining / 3.0)
+                    self.applyVolumeGain()
+                } else if self.sleepTimerRemaining == 0 {
+                    self.pause()
+                    self.sleepFadeMultiplier = 1.0
+                    self.applyVolumeGain()
+                }
             }
         }
     }

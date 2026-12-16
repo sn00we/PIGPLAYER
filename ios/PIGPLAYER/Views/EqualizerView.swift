@@ -1,11 +1,17 @@
 import SwiftUI
+import UIKit
 
-/// 10-band pro graphic equalizer in the Carbon & Fire Orange theme,
-/// with instant FLAT reset, automotive presets, Bass Boost, and Anti-Clip limiter.
+/// 10-band pro graphic equalizer with instant FLAT reset, Pioneer-style LOUDNESS button,
+/// user-saved Custom Presets, Bass Boost, and Anti-Clip limiter.
 struct EqualizerView: View {
     @EnvironmentObject var audio: AudioEngineManager
 
+    @State private var showSavePresetAlert = false
+    @State private var newPresetName = ""
+
     var body: some View {
+        let _ = audio.colorTheme
+
         NavigationStack {
             ZStack {
                 PigTheme.bgCarbon.ignoresSafeArea()
@@ -19,7 +25,7 @@ struct EqualizerView: View {
                                     Text("Equalizador Ativo")
                                         .font(.system(size: 15, weight: .bold))
                                         .foregroundColor(.white)
-                                    Text("Preset: \(audio.selectedPreset.rawValue)")
+                                    Text("Preset: \(audio.activePresetDisplayName)")
                                         .font(.system(size: 12, weight: .semibold))
                                         .foregroundColor(PigTheme.amberGlow)
                                 }
@@ -27,17 +33,18 @@ struct EqualizerView: View {
                             .tint(PigTheme.fireOrange)
 
                             Button {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
                                 audio.applyFlat()
                             } label: {
                                 Text("FLAT")
                                     .font(.system(size: 12.5, weight: .black, design: .rounded))
-                                    .foregroundColor(audio.selectedPreset == .flat ? .black : .white)
+                                    .foregroundColor(audio.selectedPreset == .flat && audio.activeCustomPresetID == nil ? .black : .white)
                                     .padding(.horizontal, 16)
                                     .padding(.vertical, 10)
                                     .background(
                                         RoundedRectangle(cornerRadius: 10)
                                             .fill(
-                                                audio.selectedPreset == .flat
+                                                audio.selectedPreset == .flat && audio.activeCustomPresetID == nil
                                                 ? AnyShapeStyle(PigTheme.fireGradient)
                                                 : AnyShapeStyle(PigTheme.bgSurface)
                                             )
@@ -48,12 +55,110 @@ struct EqualizerView: View {
                         .padding(14)
                         .background(panelBackground)
 
-                        // Preset Chips
+                        // Pioneer-Style LOUDNESS + Save Custom Preset Action Row
+                        HStack(spacing: 10) {
+                            Button {
+                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                audio.loudnessEnabled.toggle()
+                            } label: {
+                                HStack(spacing: 7) {
+                                    Image(systemName: audio.loudnessEnabled ? "bolt.fill" : "bolt")
+                                        .font(.system(size: 14, weight: .black))
+                                    Text(audio.loudnessEnabled ? "LOUDNESS: ON" : "LOUDNESS")
+                                        .font(.system(size: 12.5, weight: .black, design: .rounded))
+                                        .tracking(0.6)
+                                }
+                                .foregroundColor(audio.loudnessEnabled ? .black : .white)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 42)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 12)
+                                        .fill(
+                                            audio.loudnessEnabled
+                                            ? AnyShapeStyle(PigTheme.fireGradient)
+                                            : AnyShapeStyle(PigTheme.bgElevated)
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 12)
+                                                .stroke(audio.loudnessEnabled ? Color.clear : PigTheme.borderSubtle, lineWidth: 1)
+                                        )
+                                )
+                                .shadow(color: audio.loudnessEnabled ? PigTheme.fireOrange.opacity(0.45) : .clear, radius: 10)
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                newPresetName = ""
+                                showSavePresetAlert = true
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "plus.circle.fill")
+                                        .font(.system(size: 14, weight: .bold))
+                                    Text("Salvar Preset")
+                                        .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                                }
+                                .foregroundColor(PigTheme.amberGlow)
+                                .padding(.horizontal, 14)
+                                .frame(height: 42)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 12)
+                                        .fill(PigTheme.bgElevated)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 12)
+                                                .stroke(PigTheme.fireOrange.opacity(0.4), lineWidth: 1)
+                                        )
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        // Built-in + User Custom Preset Chips
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
-                                ForEach(EQPreset.allCases.filter { $0 != .custom }) { preset in
-                                    let active = audio.selectedPreset == preset
+                                // User-Saved Custom Presets first
+                                ForEach(audio.customPresets) { custom in
+                                    let active = audio.activeCustomPresetID == custom.id
                                     Button {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                        audio.applyCustomPreset(custom)
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            Image(systemName: "star.fill")
+                                                .font(.system(size: 10))
+                                            Text(custom.name)
+                                                .font(.system(size: 12.5, weight: .heavy, design: .rounded))
+                                        }
+                                        .foregroundColor(active ? .black : PigTheme.amberGlow)
+                                        .padding(.horizontal, 13)
+                                        .padding(.vertical, 9)
+                                        .background(
+                                            Capsule()
+                                                .fill(
+                                                    active
+                                                    ? AnyShapeStyle(PigTheme.fireGradient)
+                                                    : AnyShapeStyle(PigTheme.fireOrange.opacity(0.14))
+                                                )
+                                                .overlay(
+                                                    Capsule()
+                                                        .stroke(active ? Color.clear : PigTheme.fireOrange.opacity(0.45), lineWidth: 1)
+                                                )
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .contextMenu {
+                                        Button(role: .destructive) {
+                                            audio.deleteCustomPreset(custom)
+                                        } label: {
+                                            Label("Apagar Preset", systemImage: "trash")
+                                        }
+                                    }
+                                }
+
+                                // Built-in Presets
+                                ForEach(EQPreset.allCases.filter { $0 != .custom }) { preset in
+                                    let active = audio.selectedPreset == preset && audio.activeCustomPresetID == nil
+                                    Button {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
                                         audio.eqEnabled = true
                                         audio.applyPreset(preset)
                                     } label: {
@@ -105,11 +210,71 @@ struct EqualizerView: View {
                                     )
                                 }
                             }
-                            .frame(height: 210)
+                            .frame(height: 205)
                         }
                         .padding(14)
                         .background(panelBackground)
                         .opacity(audio.eqEnabled ? 1.0 : 0.45)
+
+                        // Live Stage / Trio Elétrico Reverb Ambience Card
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Label("AMBIÊNCIA AO VIVO (TRIO ELÉTRICO)", systemImage: "music.mic")
+                                    .font(.system(size: 12.5, weight: .black, design: .rounded))
+                                    .foregroundColor(.white)
+                                Spacer()
+                                if audio.liveReverbMode != .off {
+                                    Text("\(Int(round(audio.liveReverbMix)))%")
+                                        .font(.system(size: 12, weight: .black, design: .monospaced))
+                                        .foregroundColor(PigTheme.amberGlow)
+                                }
+                            }
+
+                            HStack(spacing: 6) {
+                                ForEach(LiveReverbMode.allCases) { mode in
+                                    let active = audio.liveReverbMode == mode
+                                    Button {
+                                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                        audio.liveReverbMode = mode
+                                    } label: {
+                                        Text(mode.rawValue)
+                                            .font(.system(size: 11, weight: .black, design: .rounded))
+                                            .foregroundColor(active ? .black : .white.opacity(0.8))
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.8)
+                                            .frame(maxWidth: .infinity)
+                                            .frame(height: 34)
+                                            .background(
+                                                RoundedRectangle(cornerRadius: 9)
+                                                    .fill(
+                                                        active
+                                                        ? AnyShapeStyle(PigTheme.fireGradient)
+                                                        : AnyShapeStyle(PigTheme.bgSurface)
+                                                    )
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+
+                            if audio.liveReverbMode != .off {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack {
+                                        Text("Intensidade do Eco / Ambiência")
+                                            .font(.system(size: 11.5, weight: .semibold))
+                                            .foregroundColor(PigTheme.textSecondary)
+                                        Spacer()
+                                        Text("Ideal: 20%–35%")
+                                            .font(.system(size: 10.5))
+                                            .foregroundColor(PigTheme.textMuted)
+                                    }
+                                    Slider(value: $audio.liveReverbMix, in: 5...60, step: 1)
+                                        .tint(PigTheme.fireOrange)
+                                }
+                            }
+                        }
+                        .padding(14)
+                        .background(panelBackground)
 
                         // Bass Boost & Anti-Clip Limiter
                         VStack(spacing: 14) {
@@ -136,7 +301,7 @@ struct EqualizerView: View {
                                     Text("Limiter Anti-Clip (Proteção)")
                                         .font(.system(size: 14, weight: .bold))
                                         .foregroundColor(.white)
-                                    Text("Evita distorção pesada quando o ganho passa de 0 dB.")
+                                    Text("Evita distorção quando você aumenta muitas bandas no Equalizador ou Bass Boost.")
                                         .font(.system(size: 11))
                                         .foregroundColor(PigTheme.textSecondary)
                                 }
@@ -151,7 +316,17 @@ struct EqualizerView: View {
             }
             .navigationTitle("Equalizador Pro")
             .navigationBarTitleDisplayMode(.inline)
+            .alert("Salvar Preset de EQ", isPresented: $showSavePresetAlert) {
+                TextField("Ex: Meu Carro, Caixa Bob, Fone", text: $newPresetName)
+                Button("Salvar") {
+                    audio.saveCustomPreset(name: newPresetName)
+                }
+                Button("Cancelar", role: .cancel) {}
+            } message: {
+                Text("Salve o ajuste atual das 10 bandas, Bass Boost e Loudness. Segure em um preset salvo para apagar.")
+            }
         }
+        .tint(PigTheme.amberGlow)
     }
 
     private var panelBackground: some View {

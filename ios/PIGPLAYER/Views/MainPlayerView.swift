@@ -27,8 +27,12 @@ struct MainPlayerView: View {
     @State private var isDraggingSlider = false
     @State private var dragTime: TimeInterval = 0
     @State private var swipeOffset: CGFloat = 0
+    @State private var showQueueSheet = false
+    @State private var showAddToPlaylistSheet = false
 
     var body: some View {
+        let _ = audio.colorTheme
+
         ZStack(alignment: .bottom) {
             // Deep Carbon Background
             LinearGradient(
@@ -72,13 +76,116 @@ struct MainPlayerView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
+                // Optional Mini-Player (activated in Settings to keep UI clean by default)
+                if audio.showMiniPlayer && selectedTab != .player, let current = audio.currentTrack {
+                    miniPlayerBar(track: current)
+                        .padding(.horizontal, 14)
+                        .padding(.top, 6)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+
                 // Floating Glassmorphic Bottom Tab Bar
                 bottomTabBar
                     .padding(.horizontal, 14)
                     .padding(.top, 8)
                     .padding(.bottom, 6)
             }
+
+            // Transient Toast when adding a track to "Tocar a Seguir"
+            if let toast = audio.queueToastMessage {
+                VStack {
+                    Text(toast)
+                        .font(.system(size: 12.5, weight: .heavy, design: .rounded))
+                        .foregroundColor(.black)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                        .background(Capsule().fill(PigTheme.fireGradient))
+                        .shadow(color: .black.opacity(0.6), radius: 10, y: 4)
+                        .padding(.top, 10)
+                    Spacer()
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .allowsHitTesting(false)
+            }
         }
+        .sheet(isPresented: $showQueueSheet) {
+            QueueView()
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showAddToPlaylistSheet) {
+            if let track = audio.currentTrack {
+                AddToPlaylistSheet(track: track)
+                    .presentationDetents([.medium])
+                    .presentationDragIndicator(.visible)
+            }
+        }
+    }
+
+    private func miniPlayerBar(track: Track) -> some View {
+        HStack(spacing: 10) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    selectedTab = .player
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(PigTheme.fireOrange.opacity(0.2))
+                            .frame(width: 36, height: 36)
+                        Image(systemName: audio.isPlaying ? "waveform" : "music.note")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundColor(PigTheme.amberGlow)
+                    }
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(track.title)
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(.white)
+                            .lineLimit(1)
+                        Text(track.folderName)
+                            .font(.system(size: 11))
+                            .foregroundColor(PigTheme.textSecondary)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                }
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                audio.togglePlayPause()
+            } label: {
+                Image(systemName: audio.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundColor(PigTheme.amberGlow)
+                    .frame(width: 34, height: 34)
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                audio.nextTrack()
+            } label: {
+                Image(systemName: "forward.end.fill")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundColor(.white)
+                    .frame(width: 32, height: 34)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 15)
+                .fill(PigTheme.bgElevated.opacity(0.97))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 15)
+                        .stroke(PigTheme.fireOrange.opacity(0.35), lineWidth: 1)
+                )
+        )
     }
 
     // MARK: - Player Console Tab
@@ -90,13 +197,16 @@ struct MainPlayerView: View {
             // Hero Artwork + Track Identity Card
             heroArtworkCard
 
-            // Horizontal Sports-Car Stereo L/R VU Meter with Peak Hold
+            // Horizontal Sports-Car Stereo L/R VU Meter with Peak Hold & Custom/Rainbow Modes
             VUMeterView(
                 leftLevel: audio.leftLevel,
                 rightLevel: audio.rightLevel,
                 leftPeak: audio.leftPeak,
                 rightPeak: audio.rightPeak,
-                style: audio.vuMeterStyle
+                style: audio.vuMeterStyle,
+                customLow: audio.vuCustomLowColor,
+                customMid: audio.vuCustomMidColor,
+                customHigh: audio.vuCustomHighColor
             )
 
             // Progress Scrubber + Ergonomic Automotive Transport Controls
@@ -106,9 +216,10 @@ struct MainPlayerView: View {
             }
             .padding(.horizontal, 4)
 
-            // Horizontal Gain / dB Deck + MUTE + 0 dB Reset
+            // Clean Pro Volume Deck (0% - 100%, max 0 dB) + Instant MUTE
             ProFaderView(
-                valueDB: $audio.faderDB,
+                volumePercent: $audio.volumePercent,
+                volumeDB: audio.currentVolumeDB,
                 isMuted: audio.isMuted,
                 onToggleMute: { audio.toggleMute() }
             )
@@ -147,32 +258,74 @@ struct MainPlayerView: View {
 
             Spacer()
 
-            // Quick EQ Status Chip
-            Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                selectedTab = .eq
-            } label: {
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(audio.eqEnabled ? PigTheme.amberGlow : PigTheme.textMuted)
-                        .frame(width: 6, height: 6)
-                    Text(audio.eqEnabled ? "EQ: \(audio.selectedPreset.rawValue.uppercased())" : "EQ: OFF")
-                        .font(.system(size: 10, weight: .heavy, design: .rounded))
-                        .foregroundColor(.white.opacity(0.88))
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(
-                    Capsule()
-                        .fill(PigTheme.bgElevated)
-                        .overlay(
+            HStack(spacing: 6) {
+                // Discreet Sleep Timer badge when active
+                if audio.sleepTimerRemaining > 0 {
+                    Button {
+                        selectedTab = .config
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "moon.zzz.fill")
+                                .font(.system(size: 9.5, weight: .bold))
+                            Text(TimeFormatterHelper.format(audio.sleepTimerRemaining))
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        }
+                        .foregroundColor(PigTheme.amberGlow)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(
                             Capsule()
-                                .stroke(audio.eqEnabled ? PigTheme.fireOrange.opacity(0.45) : PigTheme.borderSubtle, lineWidth: 1)
+                                .fill(PigTheme.bgElevated)
+                                .overlay(Capsule().stroke(PigTheme.fireOrange.opacity(0.45), lineWidth: 1))
                         )
-                )
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                // Quick Queue ("A Seguir") button
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    showQueueSheet = true
+                } label: {
+                    Image(systemName: "list.bullet")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundColor(.white.opacity(0.85))
+                        .frame(width: 30, height: 28)
+                        .background(
+                            Capsule()
+                                .fill(PigTheme.bgElevated)
+                                .overlay(Capsule().stroke(PigTheme.borderSubtle, lineWidth: 1))
+                        )
+                }
+                .buttonStyle(.plain)
+
+                // Quick EQ Status Chip
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    selectedTab = .eq
+                } label: {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(audio.eqEnabled || audio.loudnessEnabled ? PigTheme.amberGlow : PigTheme.textMuted)
+                            .frame(width: 6, height: 6)
+                        Text(audio.eqEnabled ? "EQ: \(audio.activePresetDisplayName.uppercased())" : (audio.loudnessEnabled ? "LOUD" : "EQ: OFF"))
+                            .font(.system(size: 10, weight: .heavy, design: .rounded))
+                            .foregroundColor(.white.opacity(0.88))
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(
+                        Capsule()
+                            .fill(PigTheme.bgElevated)
+                            .overlay(
+                                Capsule()
+                                    .stroke(audio.eqEnabled || audio.loudnessEnabled ? PigTheme.fireOrange.opacity(0.45) : PigTheme.borderSubtle, lineWidth: 1)
+                            )
+                    )
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
         }
     }
 
@@ -201,37 +354,92 @@ struct MainPlayerView: View {
             VStack(spacing: 12) {
                 Spacer(minLength: 0)
 
-                // Large Centered Album Artwork / Original Acoustic Disc Emblem
-                artworkEmblem
-                    .offset(x: swipeOffset * 0.45)
+                // Center Visual: Optional 20-Band Live FFT Spectrum (from Settings) OR Clean Artwork/Emblem
+                if audio.showSpectrumFFT {
+                    liveSpectrumVisualizer
+                        .offset(x: swipeOffset * 0.45)
+                } else {
+                    artworkEmblem
+                        .offset(x: swipeOffset * 0.45)
+                }
 
-                // Folder Chip + Track Title + Artist
-                VStack(spacing: 5) {
-                    Button {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        selectedTab = .folders
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "folder.fill")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundColor(PigTheme.amberGlow)
-                            Text((audio.currentTrack?.folderName ?? "TOQUE EM PASTAS PARA ESCOLHER").uppercased())
-                                .font(.system(size: 10.5, weight: .heavy, design: .rounded))
-                                .tracking(0.8)
-                                .foregroundColor(PigTheme.amberGlow)
-                                .lineLimit(1)
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(
-                            Capsule()
-                                .fill(PigTheme.fireOrange.opacity(0.14))
-                                .overlay(
-                                    Capsule().stroke(PigTheme.fireOrange.opacity(0.32), lineWidth: 1)
+                // Prominent Folder Switcher Bar (‹  📁 NOME DA PASTA  ›) + Track Title + Artist
+                VStack(spacing: 6) {
+                    HStack(spacing: 8) {
+                        Button {
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            var tx = Transaction()
+                            tx.disablesAnimations = true
+                            withTransaction(tx) {
+                                audio.previousFolder()
+                            }
+                        } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 15, weight: .black))
+                                .foregroundColor(.white)
+                                .frame(width: 36, height: 34)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 11)
+                                        .fill(PigTheme.fireOrange.opacity(0.24))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 11)
+                                                .stroke(PigTheme.fireOrange.opacity(0.55), lineWidth: 1)
+                                        )
                                 )
-                        )
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            selectedTab = .folders
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "folder.fill")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundColor(PigTheme.amberGlow)
+                                Text((audio.currentTrack?.folderName ?? "TOQUE EM PASTAS PARA ESCOLHER").uppercased())
+                                    .font(.system(size: 11, weight: .heavy, design: .rounded))
+                                    .tracking(0.6)
+                                    .foregroundColor(PigTheme.amberGlow)
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 34)
+                            .padding(.horizontal, 10)
+                            .background(
+                                RoundedRectangle(cornerRadius: 11)
+                                    .fill(PigTheme.fireOrange.opacity(0.12))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 11)
+                                            .stroke(PigTheme.fireOrange.opacity(0.32), lineWidth: 1)
+                                    )
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            var tx = Transaction()
+                            tx.disablesAnimations = true
+                            withTransaction(tx) {
+                                audio.nextFolder()
+                            }
+                        } label: {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 15, weight: .black))
+                                .foregroundColor(.white)
+                                .frame(width: 36, height: 34)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 11)
+                                        .fill(PigTheme.fireOrange.opacity(0.24))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 11)
+                                                .stroke(PigTheme.fireOrange.opacity(0.55), lineWidth: 1)
+                                        )
+                                )
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
 
                     MarqueeText(
                         text: (audio.currentTrack?.title ?? "PIGPLAYER PRONTO").uppercased(),
@@ -251,11 +459,27 @@ struct MainPlayerView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
 
-            // Top-Right Favorite Heart Button
+            // Top-Left Add-to-Playlist + Top-Right Favorite Heart Buttons
             if let track = audio.currentTrack {
                 let fav = library.isFavorite(track)
                 VStack {
                     HStack {
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            showAddToPlaylistSheet = true
+                        } label: {
+                            Image(systemName: "text.badge.plus")
+                                .font(.system(size: 16, weight: .bold))
+                                .foregroundColor(PigTheme.textSecondary)
+                                .frame(width: 38, height: 38)
+                                .background(
+                                    Circle()
+                                        .fill(Color.black.opacity(0.35))
+                                        .overlay(Circle().stroke(PigTheme.borderSubtle, lineWidth: 1))
+                                )
+                        }
+                        .buttonStyle(.plain)
+
                         Spacer()
                         Button {
                             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -315,6 +539,87 @@ struct MainPlayerView: View {
                     }
                 }
         )
+    }
+
+    private var liveSpectrumVisualizer: some View {
+        VStack(spacing: 8) {
+            Group {
+                if audio.spectrumColorStyle == .rainbowFlow {
+                    TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                        let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3.0) / 3.0
+                        spectrumBarsRow(phase: phase)
+                    }
+                } else {
+                    spectrumBarsRow(phase: 0)
+                }
+            }
+            .frame(height: 132, alignment: .bottom)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 18)
+                    .fill(Color.black.opacity(0.42))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18)
+                            .stroke(PigTheme.fireOrange.opacity(0.28), lineWidth: 1)
+                    )
+            )
+
+            HStack {
+                Text("GRAVE")
+                Spacer()
+                Text("MÉDIO")
+                Spacer()
+                Text("AGUDO")
+            }
+            .font(.system(size: 8.5, weight: .black, design: .monospaced))
+            .foregroundColor(PigTheme.textMuted)
+            .padding(.horizontal, 8)
+        }
+    }
+
+    private func spectrumBarsRow(phase: Double) -> some View {
+        let count = max(1, audio.spectrumBands.count)
+        return HStack(alignment: .bottom, spacing: 4) {
+            ForEach(0..<count, id: \.self) { idx in
+                let val = CGFloat(max(0.05, min(1.0, audio.spectrumBands[idx])))
+                let ratio = Double(idx) / Double(max(1, count - 1))
+                let barColor = spectrumBarColor(ratio: ratio, level: Double(val), phase: phase)
+
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(barColor)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 12 + val * 116)
+                    .shadow(color: barColor.opacity(Double(val) * 0.7), radius: 5)
+                    .animation(.linear(duration: 0.06), value: val)
+            }
+        }
+    }
+
+    private func spectrumBarColor(ratio: Double, level: Double, phase: Double) -> Color {
+        switch audio.spectrumColorStyle {
+        case .fireAmber:
+            return Color.interpolate(from: PigTheme.fireOrange, to: PigTheme.amberGlow, t: level)
+        case .sportSpectrum:
+            if level > 0.85 { return PigTheme.clipRed }
+            return Color.interpolate(from: PigTheme.fireOrange, to: PigTheme.warmGold, t: ratio)
+        case .studioClassic:
+            if level > 0.82 { return PigTheme.clipRed }
+            if level > 0.55 { return Color(red: 1.0, green: 0.84, blue: 0.08) }
+            return Color(red: 0.10, green: 0.90, blue: 0.36)
+        case .rainbowStatic:
+            let hue = (0.68 - ratio * 0.68 + 1.0).truncatingRemainder(dividingBy: 1.0)
+            return Color(hue: hue, saturation: 0.95, brightness: 1.0)
+        case .rainbowFlow:
+            let hue = (ratio * 0.85 - phase + 1.0).truncatingRemainder(dividingBy: 1.0)
+            return Color(hue: hue, saturation: 0.95, brightness: 1.0)
+        case .customColors:
+            if ratio < 0.5 {
+                return Color.interpolate(from: audio.fftCustomLowColor, to: audio.fftCustomMidColor, t: ratio * 2.0)
+            } else {
+                return Color.interpolate(from: audio.fftCustomMidColor, to: audio.fftCustomHighColor, t: (ratio - 0.5) * 2.0)
+            }
+        }
     }
 
     @ViewBuilder
@@ -469,10 +774,14 @@ struct MainPlayerView: View {
 
             Spacer()
 
-            // Hero Fire-Orange Play / Pause Button
+            // Hero Fire-Orange Play / Pause Button (zero-lag instant state switch)
             Button {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                audio.togglePlayPause()
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    audio.togglePlayPause()
+                }
             } label: {
                 ZStack {
                     Circle()
@@ -484,6 +793,7 @@ struct MainPlayerView: View {
                         .font(.system(size: 28, weight: .black))
                         .foregroundColor(.black)
                         .offset(x: audio.isPlaying ? 0 : 2)
+                        .transaction { $0.animation = nil }
                 }
             }
             .buttonStyle(.plain)
