@@ -26,6 +26,7 @@ struct MainPlayerView: View {
     @State private var selectedTab: PigTab = .player
     @State private var isDraggingSlider = false
     @State private var dragTime: TimeInterval = 0
+    @State private var swipeOffset: CGFloat = 0
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -89,10 +90,12 @@ struct MainPlayerView: View {
             // Hero Artwork + Track Identity Card
             heroArtworkCard
 
-            // Horizontal Sports-Car Stereo L/R VU Meter
+            // Horizontal Sports-Car Stereo L/R VU Meter with Peak Hold
             VUMeterView(
                 leftLevel: audio.leftLevel,
                 rightLevel: audio.rightLevel,
+                leftPeak: audio.leftPeak,
+                rightPeak: audio.rightPeak,
                 style: audio.vuMeterStyle
             )
 
@@ -173,60 +176,114 @@ struct MainPlayerView: View {
         }
     }
 
-    // MARK: - Hero Artwork & Track Card
+    // MARK: - Hero Artwork & Track Card (with Swipe Gestures + Favorite ❤️)
     private var heroArtworkCard: some View {
-        VStack(spacing: 12) {
-            Spacer(minLength: 0)
-
-            // Large Centered Album Artwork / Original Acoustic Disc Emblem
-            artworkEmblem
-
-            // Folder Chip + Track Title + Artist
-            VStack(spacing: 5) {
-                Button {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    selectedTab = .folders
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "folder.fill")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundColor(PigTheme.amberGlow)
-                        Text((audio.currentTrack?.folderName ?? "TOQUE EM PASTAS PARA ESCOLHER").uppercased())
-                            .font(.system(size: 10.5, weight: .heavy, design: .rounded))
-                            .tracking(0.8)
-                            .foregroundColor(PigTheme.amberGlow)
-                            .lineLimit(1)
+        ZStack {
+            // Subtle directional swipe hints while dragging left/right
+            if abs(swipeOffset) > 18 {
+                HStack {
+                    if swipeOffset > 18 {
+                        Image(systemName: "backward.end.fill")
+                            .font(.system(size: 26, weight: .black))
+                            .foregroundColor(PigTheme.amberGlow.opacity(min(1, Double(swipeOffset) / 70.0)))
+                            .padding(.leading, 18)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(
-                        Capsule()
-                            .fill(PigTheme.fireOrange.opacity(0.14))
-                            .overlay(
-                                Capsule().stroke(PigTheme.fireOrange.opacity(0.32), lineWidth: 1)
-                            )
-                    )
+                    Spacer()
+                    if swipeOffset < -18 {
+                        Image(systemName: "forward.end.fill")
+                            .font(.system(size: 26, weight: .black))
+                            .foregroundColor(PigTheme.amberGlow.opacity(min(1, Double(-swipeOffset) / 70.0)))
+                            .padding(.trailing, 18)
+                    }
                 }
-                .buttonStyle(.plain)
-
-                MarqueeText(
-                    text: (audio.currentTrack?.title ?? "PIGPLAYER PRONTO").uppercased(),
-                    font: .system(size: 21, weight: .black, design: .rounded),
-                    color: .white
-                )
-                .frame(height: 26)
-
-                Text(audio.currentTrack?.displaySubtitle ?? "Selecione sua pasta de músicas na aba Pastas")
-                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                    .foregroundColor(PigTheme.textSecondary)
-                    .lineLimit(1)
             }
 
-            Spacer(minLength: 0)
+            VStack(spacing: 12) {
+                Spacer(minLength: 0)
+
+                // Large Centered Album Artwork / Original Acoustic Disc Emblem
+                artworkEmblem
+                    .offset(x: swipeOffset * 0.45)
+
+                // Folder Chip + Track Title + Artist
+                VStack(spacing: 5) {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        selectedTab = .folders
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "folder.fill")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(PigTheme.amberGlow)
+                            Text((audio.currentTrack?.folderName ?? "TOQUE EM PASTAS PARA ESCOLHER").uppercased())
+                                .font(.system(size: 10.5, weight: .heavy, design: .rounded))
+                                .tracking(0.8)
+                                .foregroundColor(PigTheme.amberGlow)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(
+                            Capsule()
+                                .fill(PigTheme.fireOrange.opacity(0.14))
+                                .overlay(
+                                    Capsule().stroke(PigTheme.fireOrange.opacity(0.32), lineWidth: 1)
+                                )
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    MarqueeText(
+                        text: (audio.currentTrack?.title ?? "PIGPLAYER PRONTO").uppercased(),
+                        font: .system(size: 21, weight: .black, design: .rounded),
+                        color: .white
+                    )
+                    .frame(height: 26)
+
+                    Text(audio.currentTrack?.displaySubtitle ?? "Deslize a capa para trocar • Pastas no rodapé")
+                        .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                        .foregroundColor(PigTheme.textSecondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+
+            // Top-Right Favorite Heart Button
+            if let track = audio.currentTrack {
+                let fav = library.isFavorite(track)
+                VStack {
+                    HStack {
+                        Spacer()
+                        Button {
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            withAnimation(.spring(response: 0.25, dampingFraction: 0.6)) {
+                                library.toggleFavorite(track)
+                            }
+                        } label: {
+                            Image(systemName: fav ? "heart.fill" : "heart")
+                                .font(.system(size: 18, weight: .bold))
+                                .foregroundColor(fav ? PigTheme.fireOrange : PigTheme.textMuted)
+                                .frame(width: 38, height: 38)
+                                .background(
+                                    Circle()
+                                        .fill(Color.black.opacity(0.35))
+                                        .overlay(
+                                            Circle().stroke(fav ? PigTheme.fireOrange.opacity(0.55) : PigTheme.borderSubtle, lineWidth: 1)
+                                        )
+                                )
+                                .shadow(color: fav ? PigTheme.fireOrange.opacity(0.45) : .clear, radius: 8)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer()
+                }
+                .padding(12)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
         .background(
             RoundedRectangle(cornerRadius: 24)
                 .fill(PigTheme.carbonCardGradient)
@@ -235,6 +292,28 @@ struct MainPlayerView: View {
                         .stroke(PigTheme.borderSubtle, lineWidth: 1)
                 )
                 .shadow(color: .black.opacity(0.55), radius: 16, y: 8)
+        )
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 20)
+                .onChanged { value in
+                    if abs(value.translation.width) > abs(value.translation.height) {
+                        swipeOffset = max(-95, min(95, value.translation.width))
+                    }
+                }
+                .onEnded { value in
+                    let dx = value.translation.width
+                    if dx < -55 {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        audio.nextTrack()
+                    } else if dx > 55 {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        audio.previousTrack()
+                    }
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.72)) {
+                        swipeOffset = 0
+                    }
+                }
         )
     }
 

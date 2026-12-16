@@ -41,18 +41,54 @@ struct MusicLibraryView: View {
                         emptyStateView
                     } else {
                         List {
-                            ForEach(filteredFolders) { folder in
-                                NavigationLink {
-                                    FolderTracksView(folder: folder, onTrackSelected: onTrackSelected)
-                                } label: {
-                                    folderRow(folder)
+                            // Dedicated Favorites Collection at Top
+                            if let favFolder = library.favoritesFolder, searchText.isEmpty {
+                                Section {
+                                    NavigationLink {
+                                        FolderTracksView(folder: favFolder, onTrackSelected: onTrackSelected)
+                                    } label: {
+                                        HStack(spacing: 12) {
+                                            ZStack {
+                                                RoundedRectangle(cornerRadius: 11)
+                                                    .fill(PigTheme.fireGradient)
+                                                    .frame(width: 44, height: 44)
+                                                Image(systemName: "heart.fill")
+                                                    .font(.system(size: 20, weight: .bold))
+                                                    .foregroundColor(.black)
+                                            }
+                                            VStack(alignment: .leading, spacing: 3) {
+                                                Text("Músicas Favoritas")
+                                                    .font(.system(size: 15, weight: .heavy))
+                                                    .foregroundColor(PigTheme.amberGlow)
+                                                Text("\(favFolder.trackCount) favorita\(favFolder.trackCount == 1 ? "" : "s")")
+                                                    .font(.system(size: 12, weight: .medium))
+                                                    .foregroundColor(PigTheme.textSecondary)
+                                            }
+                                            Spacer()
+                                        }
+                                        .padding(.vertical, 4)
+                                    }
+                                    .listRowBackground(PigTheme.fireOrange.opacity(0.14))
                                 }
-                                .listRowBackground(PigTheme.bgElevated)
-                                .listRowSeparatorTint(PigTheme.borderSubtle)
+                            }
+
+                            Section {
+                                ForEach(filteredFolders) { folder in
+                                    NavigationLink {
+                                        FolderTracksView(folder: folder, onTrackSelected: onTrackSelected)
+                                    } label: {
+                                        folderRow(folder)
+                                    }
+                                    .listRowBackground(PigTheme.bgElevated)
+                                    .listRowSeparatorTint(PigTheme.borderSubtle)
+                                }
                             }
                         }
                         .listStyle(.insetGrouped)
                         .scrollContentBackground(.hidden)
+                        .refreshable {
+                            await library.refreshAsync()
+                        }
                     }
                 }
             }
@@ -219,6 +255,7 @@ struct FolderTracksView: View {
     let folder: MusicFolder
     let onTrackSelected: () -> Void
 
+    @EnvironmentObject var library: FolderLibraryManager
     @EnvironmentObject var audio: AudioEngineManager
     @State private var searchText = ""
 
@@ -292,6 +329,16 @@ struct FolderTracksView: View {
                                         .font(.system(size: 12, design: .monospaced))
                                         .foregroundColor(PigTheme.textMuted)
                                 }
+
+                                Button {
+                                    library.toggleFavorite(track)
+                                } label: {
+                                    Image(systemName: library.isFavorite(track) ? "heart.fill" : "heart")
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .foregroundColor(library.isFavorite(track) ? PigTheme.fireOrange : PigTheme.textMuted)
+                                        .padding(.leading, 6)
+                                }
+                                .buttonStyle(.plain)
                             }
                             .padding(.vertical, 4)
                         }

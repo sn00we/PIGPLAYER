@@ -47,6 +47,14 @@
   let demoStep = 0;
   let smoothL = 0;
   let smoothR = 0;
+  let peakL = 0;
+  let peakR = 0;
+  let peakHoldL = 0;
+  let peakHoldR = 0;
+  const favoriteIDs = new Set();
+
+  const heroCard = document.getElementById('heroCard');
+  const btnFavHero = document.getElementById('btnFavHero');
 
   const audioEl = document.getElementById('audioPlayer');
   const vuLeftEl = document.getElementById('vuLeft');
@@ -274,12 +282,15 @@
     return Math.max(0, Math.min(1, (db + 40) / 44));
   }
 
-  function paintVUStrip(leds, norm) {
+  function paintVUStrip(leds, norm, peakNorm) {
     const litCount = Math.round(norm * VU_SEGMENTS);
+    const peakIdx = peakNorm > 0.03 ? Math.min(VU_SEGMENTS - 1, Math.max(0, Math.round(peakNorm * VU_SEGMENTS) - 1)) : -1;
     for (let i = 0; i < VU_SEGMENTS; i++) {
       const el = leds[i];
       el.className = 'vu-led';
-      if (i < litCount) {
+      if (i === peakIdx && i >= litCount) {
+        el.classList.add(i / (VU_SEGMENTS - 1) > 0.85 ? 'lit-red' : 'peak-white');
+      } else if (i < litCount) {
         const ratio = i / (VU_SEGMENTS - 1);
         if (ratio > 0.88) el.classList.add('lit-red');
         else if (vuStyle === 'sport_spectrum' && ratio > 0.72) el.classList.add('lit-gold');
@@ -294,8 +305,17 @@
     const targetR = computeChannelNorm(analyserR, bufR);
     smoothL += (targetL - smoothL) * (targetL > smoothL ? 0.55 : 0.2);
     smoothR += (targetR - smoothR) * (targetR > smoothR ? 0.55 : 0.2);
-    paintVUStrip(ledsL, smoothL);
-    paintVUStrip(ledsR, smoothR);
+
+    if (smoothL >= peakL) { peakL = smoothL; peakHoldL = 28; }
+    else if (peakHoldL > 0) peakHoldL--;
+    else peakL = Math.max(smoothL, peakL - 0.015);
+
+    if (smoothR >= peakR) { peakR = smoothR; peakHoldR = 28; }
+    else if (peakHoldR > 0) peakHoldR--;
+    else peakR = Math.max(smoothR, peakR - 0.015);
+
+    paintVUStrip(ledsL, smoothL, peakL);
+    paintVUStrip(ledsR, smoothR, peakR);
 
     const energy = (smoothL + smoothR) * 0.5;
     ambientGlow.style.opacity = String(0.55 + energy * 0.65);
@@ -391,6 +411,35 @@
     timeTotalEl.textContent = formatTime(total || 0);
   }
 
+  function updateFavHeroUI() {
+    const cur = queue[currentIndex];
+    const isFav = Boolean(cur && favoriteIDs.has(cur.id));
+    btnFavHero.classList.toggle('active', isFav);
+    btnFavHero.textContent = isFav ? '♥' : '♡';
+  }
+
+  btnFavHero.addEventListener('click', () => {
+    const cur = queue[currentIndex];
+    if (!cur) return;
+    if (favoriteIDs.has(cur.id)) favoriteIDs.delete(cur.id);
+    else favoriteIDs.add(cur.id);
+    updateFavHeroUI();
+  });
+
+  // Swipe left/right on Hero Card to skip tracks
+  let swipeStartX = null;
+  heroCard.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button')) return;
+    swipeStartX = e.clientX;
+  });
+  heroCard.addEventListener('pointerup', (e) => {
+    if (swipeStartX === null) return;
+    const dx = e.clientX - swipeStartX;
+    swipeStartX = null;
+    if (dx < -55) playNext();
+    else if (dx > 55) playPrev();
+  });
+
   function playTrack(track, trackQueue) {
     ensureAudioContext();
     stopDemoSynth();
@@ -401,6 +450,7 @@
     trackFolderChip.textContent = track.folderName.toUpperCase();
     trackTitleEl.textContent = track.title.toUpperCase();
     trackSubtitleEl.textContent = track.folderName;
+    updateFavHeroUI();
 
     if (isDemoMode) {
       audioEl.pause();
@@ -587,6 +637,28 @@
     if (!activeFolderView) {
       musicSheetTitle.textContent = 'Pastas de Músicas';
       btnFolderBack.hidden = true;
+
+      if (!q && favoriteIDs.size > 0) {
+        const favTracks = folders.flatMap((f) => f.tracks).filter((t) => favoriteIDs.has(t.id));
+        if (favTracks.length > 0) {
+          const favBtn = document.createElement('button');
+          favBtn.className = 'list-item playing';
+          favBtn.innerHTML = `
+            <div class="list-badge" style="background:linear-gradient(135deg,#ff5a00,#ff951e);color:#000;">♥</div>
+            <div class="list-text">
+              <div class="list-title" style="color:#ff951e;">Músicas Favoritas</div>
+              <div class="list-sub">${favTracks.length} favorita(s)</div>
+            </div>
+            <span style="color:rgba(255,255,255,.35);font-size:18px;">›</span>
+          `;
+          favBtn.addEventListener('click', () => {
+            activeFolderView = { name: 'Músicas Favoritas', tracks: favTracks };
+            renderMusicSheet();
+          });
+          musicListContainer.appendChild(favBtn);
+        }
+      }
+
       const visible = folders.filter((f) =>
         !q || f.name.toLowerCase().includes(q) || f.tracks.some((t) => t.title.toLowerCase().includes(q))
       );

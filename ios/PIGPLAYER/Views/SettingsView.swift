@@ -104,7 +104,7 @@ struct SettingsView: View {
                         HStack {
                             Text("PIGPLAYER iOS")
                             Spacer()
-                            Text("v2.0 — Original Edition")
+                            Text("v2.1 — Turbo Edition")
                                 .foregroundColor(PigTheme.textSecondary)
                         }
                         HStack {

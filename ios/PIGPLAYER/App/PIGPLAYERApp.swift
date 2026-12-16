@@ -15,6 +15,9 @@ struct PIGPLAYERApp: App {
                 .preferredColorScheme(.dark)
                 .onAppear {
                     audioEngine.configure(library: libraryManager)
+                    libraryManager.onLibraryLoaded = { [weak audioEngine] loadedFolders in
+                        audioEngine?.restoreLastSessionIfNeeded(from: loadedFolders)
+                    }
                     libraryManager.restoreSavedFolderAndScan()
                     wifiServer.onFileReceived = { [weak libraryManager] in
                         libraryManager?.scanAllSources()

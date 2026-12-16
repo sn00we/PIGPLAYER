@@ -36,9 +36,11 @@ final class AudioEngineManager: ObservableObject {
         didSet { applyFaderGain() }
     }
 
-    /// Normalized stereo output levels (0.0 ... 1.0) for the LED VU Meter.
+    /// Normalized stereo output levels (0.0 ... 1.0) and peak-hold levels for the LED VU Meter.
     @Published var leftLevel: Float = 0.0
     @Published var rightLevel: Float = 0.0
+    @Published var leftPeak: Float = 0.0
+    @Published var rightPeak: Float = 0.0
 
     // MARK: - Equalizer & Audio Options
     @Published var eqEnabled: Bool = true {
@@ -107,6 +109,10 @@ final class AudioEngineManager: ObservableObject {
     private var playbackGeneration: Int = 0
     private var progressTimer: Timer?
     private var activeSecurityURL: URL?
+    private var leftPeakHoldTicks: Int = 0
+    private var rightPeakHoldTicks: Int = 0
+    private var sessionSaveTickCounter: Int = 0
+    private var hasRestoredSession: Bool = false
 
     private weak var libraryManager: FolderLibraryManager?
     private let nowPlaying = NowPlayingController()
@@ -120,6 +126,9 @@ final class AudioEngineManager: ObservableObject {
         static let antiClip = "pig_anti_clip"
         static let vuStyle = "pig_vu_style"
         static let keepAwake = "pig_keep_awake"
+        static let lastTrackID = "pig_last_track_id"
+        static let lastFolderID = "pig_last_folder_id"
+        static let lastPosition = "pig_last_position"
     }
 
     init() {
@@ -262,9 +271,13 @@ final class AudioEngineManager: ObservableObject {
                 if !self.isPlaying || self.isMuted {
                     self.leftLevel = max(0, self.leftLevel * 0.72)
                     self.rightLevel = max(0, self.rightLevel * 0.72)
+                    self.leftPeak = max(0, self.leftPeak * 0.85)
+                    self.rightPeak = max(0, self.rightPeak * 0.85)
                 } else {
                     self.leftLevel = Self.smoothLevel(current: self.leftLevel, target: leftNorm)
                     self.rightLevel = Self.smoothLevel(current: self.rightLevel, target: rightNorm)
+                    self.updatePeakHold(level: self.leftLevel, peak: &self.leftPeak, holdTicks: &self.leftPeakHoldTicks)
+                    self.updatePeakHold(level: self.rightLevel, peak: &self.rightPeak, holdTicks: &self.rightPeakHoldTicks)
                 }
             }
         }
@@ -299,6 +312,18 @@ final class AudioEngineManager: ObservableObject {
             return current + (target - current) * 0.58 // Fast LED attack
         } else {
             return current + (target - current) * 0.22 // Smooth LED decay
+        }
+    }
+
+    /// Keeps the highest beat peak glowing briefly (~0.5s) before smoothly falling back.
+    private func updatePeakHold(level: Float, peak: inout Float, holdTicks: inout Int) {
+        if level >= peak {
+            peak = level
+            holdTicks = 18
+        } else if holdTicks > 0 {
+            holdTicks -= 1
+        } else {
+            peak = max(level, peak - 0.025)
         }
     }
 
@@ -371,6 +396,7 @@ final class AudioEngineManager: ObservableObject {
         seekFrameOffset = AVAudioFramePosition(currentTime * fileSampleRate)
         playerNode.pause()
         isPlaying = false
+        saveLastSession()
         syncNowPlaying()
     }
 
@@ -442,7 +468,76 @@ final class AudioEngineManager: ObservableObject {
         seekFrameOffset = AVAudioFramePosition(clamped * fileSampleRate)
         let shouldContinuePlaying = isPlaying
         scheduleFromCurrentOffset(autoplay: shouldContinuePlaying)
+        saveLastSession()
         syncNowPlaying()
+    }
+
+    // MARK: - Remember Last Track / Folder / Position
+    func saveLastSession() {
+        guard let track = currentTrack else { return }
+        let defaults = UserDefaults.standard
+        defaults.set(track.id, forKey: StorageKeys.lastTrackID)
+        defaults.set(track.folderName, forKey: StorageKeys.lastFolderID)
+        defaults.set(currentTime, forKey: StorageKeys.lastPosition)
+    }
+
+    /// Restores the last played track, folder queue, and timestamp cleanly (paused, ready to resume).
+    func restoreLastSessionIfNeeded(from folders: [MusicFolder]) {
+        guard !hasRestoredSession, currentTrack == nil else { return }
+        let defaults = UserDefaults.standard
+        guard let savedTrackID = defaults.string(forKey: StorageKeys.lastTrackID) else { return }
+        let savedPosition = defaults.double(forKey: StorageKeys.lastPosition)
+
+        for folder in folders {
+            if let idx = folder.tracks.firstIndex(where: { $0.id == savedTrackID }) {
+                hasRestoredSession = true
+                queue = folder.tracks
+                currentIndex = idx
+                preparePausedTrack(track: folder.tracks[idx], startAt: savedPosition)
+                return
+            }
+        }
+    }
+
+    private func preparePausedTrack(track: Track, startAt seconds: TimeInterval) {
+        playbackGeneration += 1
+        playerNode.stop()
+        releaseActiveSecurityScope()
+
+        if track.url.startAccessingSecurityScopedResource() {
+            activeSecurityURL = track.url
+        }
+
+        if let file = try? AVAudioFile(forReading: track.url) {
+            audioFile = file
+            fileSampleRate = file.processingFormat.sampleRate
+            fileTotalFrames = file.length
+            duration = Double(fileTotalFrames) / max(1.0, fileSampleRate)
+            currentTrack = track
+            currentTime = max(0, min(duration, seconds))
+            seekFrameOffset = AVAudioFramePosition(currentTime * fileSampleRate)
+            engine.disconnectNodeOutput(playerNode)
+            engine.connect(playerNode, to: inputMixer, format: file.processingFormat)
+            isPlaying = false
+            enrichCurrentTrackMetadata(track)
+            syncNowPlaying()
+        } else {
+            currentTrack = track
+            currentTime = max(0, seconds)
+            duration = track.duration
+            enrichCurrentTrackMetadata(track)
+        }
+    }
+
+    private func enrichCurrentTrackMetadata(_ track: Track) {
+        libraryManager?.loadRichMetadata(for: track) { [weak self] enriched in
+            guard let self = self, self.currentTrack?.id == enriched.id else { return }
+            self.currentTrack = enriched
+            if self.duration <= 0 && enriched.duration > 0 {
+                self.duration = enriched.duration
+            }
+            self.syncNowPlaying()
+        }
     }
 
     func toggleShuffle() {
@@ -489,6 +584,8 @@ final class AudioEngineManager: ObservableObject {
 
             ensureEngineRunning()
             scheduleFromCurrentOffset(autoplay: true)
+            saveLastSession()
+            enrichCurrentTrackMetadata(track)
             syncNowPlaying()
         } catch {
             isPlaying = false
@@ -566,9 +663,16 @@ final class AudioEngineManager: ObservableObject {
             guard let self = self else { return }
             if self.isPlaying {
                 self.currentTime = min(self.duration, self.computeElapsedSeconds())
-            } else if self.leftLevel > 0.001 || self.rightLevel > 0.001 {
+                self.sessionSaveTickCounter += 1
+                if self.sessionSaveTickCounter >= 12 {
+                    self.sessionSaveTickCounter = 0
+                    self.saveLastSession()
+                }
+            } else if self.leftLevel > 0.001 || self.rightLevel > 0.001 || self.leftPeak > 0.001 || self.rightPeak > 0.001 {
                 self.leftLevel *= 0.65
                 self.rightLevel *= 0.65
+                self.leftPeak *= 0.78
+                self.rightPeak *= 0.78
             }
         }
     }
