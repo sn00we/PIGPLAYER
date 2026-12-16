@@ -1,97 +1,94 @@
 import SwiftUI
 
-/// Dual-channel (L/R) segmented LED VU meter with aligned dB scale markings,
-/// modeled after pro automotive/DJ console displays.
+/// Original PIGPLAYER horizontal dual-channel (L/R) LED VU meter inspired by
+/// modern sports-car digital clusters and pro head units.
 struct VUMeterView: View {
     let leftLevel: Float
     let rightLevel: Float
     let style: VUMeterStyle
 
-    private let segmentCount = 30
-    private let scaleLabels = ["+10", "+5", "0", "-5", "-10", "-15", "-20", "-25", "-30", "-35", "-40"]
+    private let segmentCount = 26
+    private let scaleMarks = ["-40", "-24", "-12", "-6", "0", "+5", "+10"]
 
     var body: some View {
-        HStack(alignment: .top, spacing: 6) {
-            // Left & Right LED Columns
-            VStack(spacing: 5) {
-                HStack(spacing: 4) {
-                    ledColumn(level: leftLevel)
-                    ledColumn(level: rightLevel)
-                }
+        VStack(spacing: 6) {
+            // Left Channel Row
+            channelRow(label: "L", level: leftLevel)
 
+            // Horizontal dB Scale
+            HStack {
+                Color.clear.frame(width: 14, height: 1)
                 HStack(spacing: 0) {
-                    Text("L")
-                        .frame(maxWidth: .infinity)
-                    Text("R")
-                        .frame(maxWidth: .infinity)
-                }
-                .font(.system(size: 9, weight: .bold, design: .monospaced))
-                .foregroundColor(Color.white.opacity(0.45))
-            }
-            .frame(width: 34)
-
-            // Aligned dB Scale Column
-            VStack(spacing: 0) {
-                Text("dB")
-                    .font(.system(size: 8, weight: .semibold))
-                    .foregroundColor(Color.white.opacity(0.42))
-                    .padding(.bottom, 2)
-
-                VStack(spacing: 0) {
-                    ForEach(scaleLabels, id: \.self) { label in
-                        Text(label)
-                            .font(.system(size: 9, weight: .semibold, design: .rounded))
-                            .foregroundColor(label == "0" ? Color(red: 0.45, green: 0.72, blue: 1.0) : Color.white.opacity(0.45))
-                            .frame(maxHeight: .infinity)
+                    ForEach(scaleMarks, id: \.self) { mark in
+                        Text(mark)
+                            .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                            .foregroundColor(mark == "0" ? PigTheme.amberGlow : PigTheme.textMuted)
+                            .frame(maxWidth: .infinity)
                     }
                 }
-                .padding(.bottom, 14)
             }
-            .frame(width: 24)
+
+            // Right Channel Row
+            channelRow(label: "R", level: rightLevel)
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 14)
+                .fill(Color.black.opacity(0.45))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14)
+                        .stroke(PigTheme.borderSubtle, lineWidth: 1)
+                )
+        )
     }
 
-    private func ledColumn(level: Float) -> some View {
+    private func channelRow(label: String, level: Float) -> some View {
         let litCount = Int(round(max(0, min(1, level)) * Float(segmentCount)))
 
-        return VStack(spacing: 2.5) {
-            ForEach(0..<segmentCount, id: \.self) { topIndex in
-                // Invert index so segment 0 is at the bottom and segmentCount - 1 is at the top.
-                let bottomIndex = (segmentCount - 1) - topIndex
-                let isLit = bottomIndex < litCount
-                let color = segmentColor(bottomIndex: bottomIndex, isLit: isLit)
+        return HStack(spacing: 8) {
+            Text(label)
+                .font(.system(size: 10, weight: .black, design: .monospaced))
+                .foregroundColor(PigTheme.amberGlow)
+                .frame(width: 12, alignment: .leading)
 
-                RoundedRectangle(cornerRadius: 1.5)
-                    .fill(color)
-                    .frame(height: 5)
-                    .shadow(
-                        color: isLit ? color.opacity(0.75) : .clear,
-                        radius: isLit ? 3.5 : 0
-                    )
+            HStack(spacing: 2.5) {
+                ForEach(0..<segmentCount, id: \.self) { index in
+                    let isLit = index < litCount
+                    let color = ledColor(index: index, isLit: isLit)
+
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(color)
+                        .frame(height: 9)
+                        .shadow(color: isLit ? color.opacity(0.75) : .clear, radius: isLit ? 4 : 0)
+                }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func segmentColor(bottomIndex: Int, isLit: Bool) -> Color {
+    private func ledColor(index: Int, isLit: Bool) -> Color {
         guard isLit else {
-            return Color(red: 0.14, green: 0.17, blue: 0.24)
+            return Color(red: 0.14, green: 0.14, blue: 0.17)
         }
-
-        let ratio = Double(bottomIndex) / Double(segmentCount - 1)
+        let ratio = Double(index) / Double(segmentCount - 1)
         switch style {
-        case .classicBlue:
-            if ratio > 0.84 {
-                return Color(red: 0.30, green: 0.68, blue: 1.0)
-            }
-            return Color(red: 0.10, green: 0.44, blue: 1.0)
-        case .proGradient:
+        case .fireAmber:
             if ratio > 0.88 {
-                return Color(red: 1.0, green: 0.24, blue: 0.32)
-            } else if ratio > 0.72 {
-                return Color(red: 0.18, green: 0.82, blue: 1.0)
+                return PigTheme.clipRed
+            } else if ratio > 0.68 {
+                return PigTheme.amberGlow
             } else {
-                return Color(red: 0.10, green: 0.44, blue: 1.0)
+                return PigTheme.fireOrange
+            }
+        case .sportSpectrum:
+            if ratio > 0.88 {
+                return PigTheme.clipRed
+            } else if ratio > 0.72 {
+                return PigTheme.warmGold
+            } else if ratio > 0.45 {
+                return PigTheme.amberGlow
+            } else {
+                return PigTheme.fireOrange
             }
         }
     }

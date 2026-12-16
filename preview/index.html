@@ -3,197 +3,167 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="theme-color" content="#080a10" />
-  <title>PIGPLAYER — Prévia Interativa Premium</title>
+  <meta name="theme-color" content="#09090b" />
+  <title>PIGPLAYER — Design Original Carbono & Laranja Fogo</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&family=Pacifico&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <div class="desktop-stage">
-    <div class="phone-frame" id="phoneFrame">
+    <div class="phone-frame">
       <div class="dynamic-island"></div>
-      <div class="ambient-glow"></div>
+      <div class="ambient-glow" id="ambientGlow"></div>
 
-      <main class="player-shell">
-        <!-- Brand Logo -->
-        <header class="brand-header">
-          <span class="brand-pig">PIG</span><span class="brand-player">Player</span>
-        </header>
-
-        <!-- Center Two-Column Console -->
-        <section class="console-grid">
-          <!-- LEFT CARD: Artwork, Track Info, Scrubber, MÚSICAS -->
-          <div class="glass-card left-card">
-            <div class="artwork-wrap">
-              <div class="artwork-box" id="artworkBox">
-                <svg class="note-icon" viewBox="0 0 64 64" fill="currentColor" aria-hidden="true">
-                  <path d="M49 10.5c0-1.6-1.4-2.8-3-2.5L23.5 12c-1.4.2-2.5 1.4-2.5 2.9v25.6a9.6 9.6 0 0 0-4.5-1.1c-5 0-9 3.6-9 8s4 8 9 8 9-3.6 9-8V23.2l18-3.2v15.5a9.6 9.6 0 0 0-4.5-1.1c-5 0-9 3.6-9 8s4 8 9 8 9-3.6 9-8V10.5z"/>
+      <div class="app-container">
+        <!-- TAB 1: PLAYER CONSOLE -->
+        <section class="tab-view active" id="tab-player">
+          <!-- Top Original Brand Bar -->
+          <header class="top-brand">
+            <div class="brand-lockup">
+              <div class="brand-badge">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
+                  <line x1="4" y1="10" x2="4" y2="14"></line>
+                  <line x1="8" y1="6" x2="8" y2="18"></line>
+                  <line x1="12" y1="3" x2="12" y2="21"></line>
+                  <line x1="16" y1="7" x2="16" y2="17"></line>
+                  <line x1="20" y1="10" x2="20" y2="14"></line>
                 </svg>
               </div>
+              <div class="brand-name">PIG<span>PLAYER</span></div>
             </div>
 
-            <div class="track-meta">
-              <div class="marquee-wrap">
-                <div class="track-subtitle" id="trackSubtitle">WESLEY SAFADÃO - PAREDÃO DEMO</div>
-              </div>
-              <div class="marquee-wrap">
-                <div class="track-title" id="trackTitle">ECLIPSE TOTAL (DEMO)</div>
-              </div>
-
-              <div class="scrubber-block">
-                <div class="scrubber-track" id="scrubberTrack">
-                  <div class="scrubber-fill" id="scrubberFill"></div>
-                  <div class="scrubber-thumb" id="scrubberThumb"></div>
-                </div>
-                <div class="time-row">
-                  <span class="time-elapsed" id="timeElapsed">00:00</span>
-                  <span class="time-total" id="timeTotal">03:00</span>
-                </div>
-              </div>
-            </div>
-
-            <button class="card-action-btn" id="btnMusic" type="button">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
-                <path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>
-              </svg>
-              <span>MÚSICAS</span>
+            <button class="eq-pill-btn" id="topEqPill" type="button">
+              <span class="pill-dot" id="topEqDot"></span>
+              <span id="topEqText">EQ: FLAT</span>
             </button>
+          </header>
+
+          <!-- Hero Artwork + Track Identity Card -->
+          <div class="hero-card">
+            <div class="acoustic-emblem" id="acousticEmblem">
+              <div class="emblem-inner-ring">
+                <div class="emblem-bars" id="emblemBars">
+                  <span style="height:24px"></span>
+                  <span style="height:42px"></span>
+                  <span style="height:56px"></span>
+                  <span style="height:38px"></span>
+                  <span style="height:22px"></span>
+                </div>
+              </div>
+            </div>
+
+            <div class="track-identity">
+              <button class="folder-chip" id="folderChipBtn" type="button">
+                <span>📁</span>
+                <span id="trackFolderChip">SUA MÚSICA - DEMO PAREDÃO</span>
+              </button>
+              <div class="marquee-wrap">
+                <div class="track-title" id="trackTitle">PIGPLAYER DEMO BASS</div>
+              </div>
+              <div class="track-subtitle" id="trackSubtitle">Selecione sua pasta de músicas na aba Pastas</div>
+            </div>
           </div>
 
-          <!-- RIGHT CARD: dB Display, Stereo VU Meter, 3D Fader, MUTE -->
-          <div class="glass-card right-card">
-            <div class="db-readout" id="dbReadout">
-              <span class="db-value" id="dbValue">0</span><span class="db-unit" id="dbUnit">dB</span>
+          <!-- Horizontal Sports-Car Stereo L/R VU Meter -->
+          <div class="vu-panel">
+            <div class="vu-row">
+              <span class="vu-ch">L</span>
+              <div class="vu-strip" id="vuLeft"></div>
+            </div>
+            <div class="vu-scale">
+              <span>-40</span><span>-24</span><span>-12</span><span>-6</span><span class="zero">0</span><span>+5</span><span>+10</span>
+            </div>
+            <div class="vu-row">
+              <span class="vu-ch">R</span>
+              <div class="vu-strip" id="vuRight"></div>
+            </div>
+          </div>
+
+          <!-- Progress Scrubber + Ergonomic Automotive Transport Controls -->
+          <div class="controls-section">
+            <div class="scrubber-track" id="scrubberTrack">
+              <div class="scrubber-fill" id="scrubberFill"></div>
+              <div class="scrubber-thumb" id="scrubberThumb"></div>
+            </div>
+            <div class="time-row">
+              <span class="time-elapsed" id="timeElapsed">00:00</span>
+              <span class="time-total" id="timeTotal">03:00</span>
             </div>
 
-            <div class="mixer-deck">
-              <!-- Dual L/R Segmented LED VU Meter -->
-              <div class="vu-section">
-                <div class="vu-columns">
-                  <div class="vu-col" id="vuLeft"></div>
-                  <div class="vu-col" id="vuRight"></div>
-                </div>
-                <div class="vu-lr-labels">
-                  <span>L</span><span>R</span>
-                </div>
-              </div>
+            <div class="transport-bar">
+              <button class="mini-ctrl" id="btnShuffle" type="button" title="Aleatório">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="16 3 21 3 21 8"></polyline>
+                  <line x1="4" y1="20" x2="21" y2="3"></line>
+                  <polyline points="21 16 21 21 16 21"></polyline>
+                  <line x1="15" y1="15" x2="21" y2="21"></line>
+                  <line x1="4" y1="4" x2="9" y2="9"></line>
+                </svg>
+              </button>
 
-              <!-- dB Scale Markings -->
-              <div class="db-scale">
-                <span class="db-scale-head">dB</span>
-                <div class="db-scale-ticks">
-                  <span>+10</span>
-                  <span>+5</span>
-                  <span class="tick-zero">0</span>
-                  <span>-5</span>
-                  <span>-10</span>
-                  <span>-15</span>
-                  <span>-20</span>
-                  <span>-25</span>
-                  <span>-30</span>
-                  <span>-35</span>
-                  <span>-40</span>
-                </div>
-              </div>
+              <button class="round-ctrl" id="btnPrev" type="button" title="Anterior">
+                <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
+              </button>
 
-              <!-- 3D Metallic Vertical Fader -->
-              <div class="fader-track-wrap" id="faderArea" title="Arraste para ajustar dB (duplo clique = 0 dB)">
-                <div class="fader-slot"></div>
-                <div class="fader-zero-mark"></div>
-                <div class="fader-knob" id="faderKnob">
-                  <div class="fader-knob-line"></div>
-                </div>
+              <button class="hero-play-btn" id="btnPlay" type="button" title="Tocar / Pausar">
+                <svg id="playIcon" viewBox="0 0 24 24" width="30" height="30" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+              </button>
+
+              <button class="round-ctrl" id="btnNext" type="button" title="Próxima">
+                <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+              </button>
+
+              <button class="mini-ctrl active" id="btnRepeat" type="button" title="Repetir">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="17 1 21 5 17 9"></polyline>
+                  <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
+                  <polyline points="7 23 3 19 7 15"></polyline>
+                  <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
+                </svg>
+                <span class="repeat-one-badge" id="repeatOneBadge" hidden>1</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Horizontal Gain / dB Deck + MUTE + 0 dB -->
+          <div class="gain-deck">
+            <div class="gain-header">
+              <div class="gain-title-wrap">
+                <span class="gain-dot" id="gainDot"></span>
+                <span>GANHO DE SAÍDA</span>
+              </div>
+              <div class="gain-readout" id="dbReadout">
+                <strong id="dbValue">0</strong><small id="dbUnit">dB</small>
               </div>
             </div>
 
-            <button class="card-action-btn mute-btn" id="btnMute" type="button">
-              <svg id="muteIcon" viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
-                <path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.796 8.796 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3 3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.99 8.99 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4 9.91 6.09 12 8.18V4z"/>
-              </svg>
-              <span>MUTE</span>
-            </button>
+            <div class="gain-controls-row">
+              <button class="deck-square-btn" id="btnMute" type="button" title="Mudo">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+                  <path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51A8.796 8.796 0 0 0 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3 3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06a8.99 8.99 0 0 0 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4 9.91 6.09 12 8.18V4z"/>
+                </svg>
+              </button>
+
+              <div class="h-fader-wrap" id="faderArea" title="Arraste para ajustar dB (-40 a +10 dB)">
+                <div class="h-fader-slot"></div>
+                <div class="h-fader-fill" id="faderFill"></div>
+                <div class="h-fader-zero"></div>
+                <div class="h-fader-thumb" id="faderKnob"><span></span></div>
+              </div>
+
+              <button class="deck-zero-btn active" id="btnZeroDB" type="button">0 dB</button>
+            </div>
           </div>
         </section>
 
-        <!-- Transport Controls Row -->
-        <section class="transport-row">
-          <button class="icon-btn" id="btnShuffle" type="button" title="Aleatório">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="16 3 21 3 21 8"></polyline>
-              <line x1="4" y1="20" x2="21" y2="3"></line>
-              <polyline points="21 16 21 21 16 21"></polyline>
-              <line x1="15" y1="15" x2="21" y2="21"></line>
-              <line x1="4" y1="4" x2="9" y2="9"></line>
-            </svg>
-          </button>
-
-          <div class="transport-pill">
-            <button class="transport-btn" id="btnPrev" type="button" title="Anterior">
-              <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor">
-                <path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/>
-              </svg>
-            </button>
-
-            <button class="transport-btn play-btn" id="btnPlay" type="button" title="Tocar / Pausar">
-              <svg id="playIcon" viewBox="0 0 24 24" width="30" height="30" fill="currentColor">
-                <path d="M8 5v14l11-7z"/>
-              </svg>
-            </button>
-
-            <button class="transport-btn" id="btnNext" type="button" title="Próxima">
-              <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor">
-                <path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/>
-              </svg>
-            </button>
-          </div>
-
-          <button class="icon-btn active" id="btnRepeat" type="button" title="Repetir">
-            <svg id="repeatIcon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="17 1 21 5 17 9"></polyline>
-              <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
-              <polyline points="7 23 3 19 7 15"></polyline>
-              <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
-            </svg>
-            <span class="repeat-one-badge" id="repeatOneBadge" hidden>1</span>
-          </button>
-        </section>
-
-        <!-- Bottom Dock: EQ & CONFIG -->
-        <footer class="footer-dock">
-          <button class="dock-btn" id="btnEQ" type="button">
-            <span class="eq-dot" id="eqActiveDot" hidden></span>
-            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-              <line x1="6" y1="4" x2="6" y2="20"></line>
-              <circle cx="6" cy="9" r="2" fill="currentColor"></circle>
-              <line x1="12" y1="4" x2="12" y2="20"></line>
-              <circle cx="12" cy="15" r="2" fill="currentColor"></circle>
-              <line x1="18" y1="4" x2="18" y2="20"></line>
-              <circle cx="18" cy="10" r="2" fill="currentColor"></circle>
-            </svg>
-            <span>EQ</span>
-          </button>
-
-          <button class="dock-btn" id="btnConfig" type="button">
-            <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor">
-              <path d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.02 7.02 0 0 0-1.63-.94l-.36-2.54a.5.5 0 0 0-.49-.42h-3.84a.5.5 0 0 0-.49.42l-.36 2.54c-.58.23-1.12.54-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.84a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.4.31.6.22l2.39-.96c.5.4 1.05.72 1.63.94l.36 2.54c.05.24.25.42.49.42h3.84c.24 0 .44-.18.49-.42l.36-2.54c.58-.23 1.12-.54 1.63-.94l2.39.96c.22.09.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/>
-            </svg>
-            <span>CONFIG</span>
-          </button>
-        </footer>
-      </main>
-
-      <!-- SHEET: MÚSICAS (Pastas -> Músicas) -->
-      <div class="sheet-overlay" id="musicSheet" hidden>
-        <div class="sheet-panel">
-          <div class="sheet-handle"></div>
-          <div class="sheet-header">
-            <button class="sheet-back" id="btnFolderBack" hidden>&larr; Pastas</button>
+        <!-- TAB 2: PASTAS & MÚSICAS -->
+        <section class="tab-view" id="tab-folders">
+          <div class="tab-header">
+            <button class="back-btn" id="btnFolderBack" hidden>&larr; Pastas</button>
             <h2 id="musicSheetTitle">Pastas de Músicas</h2>
-            <button class="sheet-close" data-close="musicSheet">Fechar</button>
+            <span></span>
           </div>
 
           <div class="folder-picker-bar">
@@ -201,29 +171,26 @@
               <strong id="rootFolderLabel">Modo Demo (Carregue sua pasta)</strong>
               <span id="libraryCountLabel">1 pasta • 1 faixa demo</span>
             </div>
-            <label class="primary-pill-btn">
-              Selecionar Pasta
+            <label class="fire-btn-sm">
+              Selecionar
               <input type="file" id="folderInput" webkitdirectory directory multiple hidden />
             </label>
           </div>
 
-          <input type="search" class="sheet-search" id="musicSearch" placeholder="Buscar pasta ou música..." />
+          <input type="search" class="carbon-search" id="musicSearch" placeholder="Buscar pasta ou música..." />
+          <div class="scroll-list" id="musicListContainer"></div>
+        </section>
 
-          <div class="sheet-body" id="musicListContainer"></div>
-        </div>
-      </div>
-
-      <!-- SHEET: EQUALIZADOR (10 Bandas + FLAT + Presets + Bass Boost) -->
-      <div class="sheet-overlay" id="eqSheet" hidden>
-        <div class="sheet-panel">
-          <div class="sheet-handle"></div>
-          <div class="sheet-header">
+        <!-- TAB 3: EQUALIZADOR -->
+        <section class="tab-view" id="tab-eq">
+          <div class="tab-header">
+            <span></span>
             <h2>Equalizador Pro</h2>
-            <button class="sheet-close" data-close="eqSheet">OK</button>
+            <span></span>
           </div>
 
-          <div class="sheet-body eq-body">
-            <div class="eq-top-card">
+          <div class="scroll-list eq-stack">
+            <div class="carbon-card eq-top-row">
               <label class="toggle-row">
                 <div>
                   <strong>Equalizador Ativo</strong>
@@ -231,19 +198,19 @@
                 </div>
                 <input type="checkbox" id="eqEnabledToggle" checked />
               </label>
-              <button class="flat-btn" id="btnFlat" type="button">FLAT</button>
+              <button class="flat-btn active" id="btnFlat" type="button">FLAT</button>
             </div>
 
             <div class="preset-chips" id="presetChips"></div>
 
-            <div class="eq-sliders-card" id="eqSlidersCard">
+            <div class="carbon-card" id="eqSlidersCard">
               <div class="eq-scale-row">
                 <span>+12 dB</span><span>0 dB (FLAT)</span><span>-12 dB</span>
               </div>
               <div class="eq-bands-grid" id="eqBandsGrid"></div>
             </div>
 
-            <div class="eq-extra-card">
+            <div class="carbon-card">
               <div class="bass-boost-header">
                 <span>BASS BOOST (Subgrave 70Hz)</span>
                 <strong id="bassBoostValue">+0 dB</strong>
@@ -259,68 +226,105 @@
               </label>
             </div>
           </div>
-        </div>
-      </div>
+        </section>
 
-      <!-- SHEET: CONFIG -->
-      <div class="sheet-overlay" id="configSheet" hidden>
-        <div class="sheet-panel">
-          <div class="sheet-handle"></div>
-          <div class="sheet-header">
+        <!-- TAB 4: CONFIG -->
+        <section class="tab-view" id="tab-config">
+          <div class="tab-header">
+            <span></span>
             <h2>Configurações</h2>
-            <button class="sheet-close" data-close="configSheet">Fechar</button>
+            <span></span>
           </div>
 
-          <div class="sheet-body config-body">
-            <div class="config-group">
-              <h3>Pasta de Músicas</h3>
-              <label class="config-action">
+          <div class="scroll-list config-stack">
+            <div class="carbon-card">
+              <h3 class="section-label">Pasta de Músicas</h3>
+              <label class="config-row clickable">
                 <span>Selecionar Pasta de CDs / Músicas</span>
-                <span class="accent-text">Escolher</span>
+                <span class="fire-text">Escolher</span>
                 <input type="file" id="configFolderInput" webkitdirectory directory multiple hidden />
               </label>
-              <button class="config-action" id="btnLoadDemo" type="button">
-                <span>Restaurar Faixa Demo (Batida Paredão)</span>
-                <span class="accent-text">Demo</span>
+              <button class="config-row clickable" id="btnLoadDemo" type="button">
+                <span>Restaurar Faixa Demo</span>
+                <span class="fire-text">Demo</span>
               </button>
             </div>
 
-            <div class="config-group">
-              <h3>Áudio e Visual</h3>
+            <div class="carbon-card">
+              <h3 class="section-label">Áudio e Painel</h3>
               <div class="config-row">
                 <span>Estilo do VU Meter</span>
                 <select id="vuStyleSelect">
-                  <option value="classic_blue">Azul Neon (Clássico)</option>
-                  <option value="pro_gradient">Gradiente Pro (Azul / Clip)</option>
+                  <option value="fire_amber">Laranja Fogo (Assinatura)</option>
+                  <option value="sport_spectrum">Esportivo (Âmbar / Ouro / Clip)</option>
                 </select>
               </div>
               <label class="config-row">
-                <span>Limiter Anti-Clip (Fader +10 dB)</span>
+                <span>Limiter Anti-Clip (Ganho +10 dB)</span>
                 <input type="checkbox" id="configAntiClip" checked />
               </label>
             </div>
 
-            <div class="config-group">
-              <h3>Versão Nativa iOS (iPhone)</h3>
+            <div class="carbon-card">
+              <h3 class="section-label">PIGPLAYER v2.0 Original Edition</h3>
               <p class="config-note">
-                Esta é a prévia interativa com Web Audio API real. O projeto nativo SwiftUI (<code>ios/</code>) inclui acesso permanente à pasta do iPhone, controles na Tela Bloqueada, Bluetooth do som automotivo e Transferência Wi-Fi.
+                Design 100% autoral em Preto Carbono & Laranja Fogo. No iPhone (iOS nativo), conta ainda com permissão permanente de pasta, Tela Bloqueada, Bluetooth do carro e Transferência Wi-Fi.
               </p>
             </div>
           </div>
-        </div>
+        </section>
+
+        <!-- FLOATING 4-TAB BAR -->
+        <nav class="floating-tabbar">
+          <button class="tab-btn active" data-tab="player" type="button">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round">
+              <line x1="4" y1="10" x2="4" y2="14"></line>
+              <line x1="8" y1="6" x2="8" y2="18"></line>
+              <line x1="12" y1="3" x2="12" y2="21"></line>
+              <line x1="16" y1="7" x2="16" y2="17"></line>
+              <line x1="20" y1="10" x2="20" y2="14"></line>
+            </svg>
+            <span>PLAYER</span>
+          </button>
+
+          <button class="tab-btn" data-tab="folders" type="button">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+              <path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/>
+            </svg>
+            <span>PASTAS</span>
+          </button>
+
+          <button class="tab-btn" data-tab="eq" type="button">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <line x1="6" y1="4" x2="6" y2="20"></line>
+              <circle cx="6" cy="9" r="2" fill="currentColor"></circle>
+              <line x1="12" y1="4" x2="12" y2="20"></line>
+              <circle cx="12" cy="15" r="2" fill="currentColor"></circle>
+              <line x1="18" y1="4" x2="18" y2="20"></line>
+              <circle cx="18" cy="10" r="2" fill="currentColor"></circle>
+            </svg>
+            <span>EQ</span>
+          </button>
+
+          <button class="tab-btn" data-tab="config" type="button">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+              <path d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.02 7.02 0 0 0-1.63-.94l-.36-2.54a.5.5 0 0 0-.49-.42h-3.84a.5.5 0 0 0-.49.42l-.36 2.54c-.58.23-1.12.54-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.84a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.4.31.6.22l2.39-.96c.5.4 1.05.72 1.63.94l.36 2.54c.05.24.25.42.49.42h3.84c.24 0 .44-.18.49-.42l.36-2.54c.58-.23 1.12-.54 1.63-.94l2.39.96c.22.09.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/>
+            </svg>
+            <span>CONFIG</span>
+          </button>
+        </nav>
       </div>
 
       <audio id="audioPlayer" crossorigin="anonymous"></audio>
     </div>
 
     <aside class="desktop-helper">
-      <h1>PIG<span>Player</span> — Prévia Interativa</h1>
-      <p>Teste a interface idêntica ao app iOS agora mesmo no navegador:</p>
+      <h1>PIG<span>PLAYER</span> 2.0</h1>
+      <p>Nova identidade <strong>100% original</strong> — Preto Carbono + Laranja Fogo em Console Automotivo Moderno:</p>
       <ul>
-        <li>Clique em <strong>Play</strong> para testar a batida demo com <strong>VU Meter L/R</strong> real em tempo real.</li>
-        <li>Clique em <strong>MÚSICAS &rarr; Selecionar Pasta</strong> para abrir uma pasta real de MP3s do seu computador (lista todas as subpastas e músicas!).</li>
-        <li>Arraste o <strong>Fader metálico</strong> (<code>-40 dB</code> a <code>+10 dB</code>) ou dê duplo clique para voltar a <code>0 dB</code>.</li>
-        <li>Abra o <strong>EQ</strong> para testar as 10 bandas, botão <strong>FLAT</strong>, presets (<strong>Paredão</strong>, <strong>Grave Pesado</strong>, <strong>Forró</strong>) e <strong>Bass Boost</strong>.</li>
+        <li><strong>Zero plágio:</strong> Layout vertical em camadas, emblema acústico reativo, VU Meter horizontal L/R estilo carro esportivo e barra de abas nativa.</li>
+        <li><strong>Teste ao vivo:</strong> Aperte <strong>Play</strong> para ver o VU horizontal e o emblema reagindo, ou abra <strong>PASTAS</strong> para tocar uma pasta real de MP3s.</li>
+        <li><strong>Deck de Ganho Horizontal:</strong> Arraste de <code>-40 dB</code> até <code>+10 dB</code>, silencie no botão <strong>MUTE</strong> ou zere com 1 toque em <code>0 dB</code>.</li>
       </ul>
     </aside>
   </div>

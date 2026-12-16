@@ -1,28 +1,25 @@
 import SwiftUI
 
-/// Settings sheet for folder management, VU Meter visuals, audio protection,
-/// screen-awake mode, and Wi-Fi Transfer from a Windows PC.
+/// Settings tab styled in the Carbon Black & Fire Orange PIGPLAYER theme.
 struct SettingsView: View {
     @EnvironmentObject var library: FolderLibraryManager
     @EnvironmentObject var audio: AudioEngineManager
     @EnvironmentObject var wifiServer: WiFiTransferServer
-    @Environment(\.dismiss) private var dismiss
 
     @State private var showFolderPicker = false
 
     var body: some View {
         NavigationStack {
             ZStack {
-                Color(red: 0.035, green: 0.043, blue: 0.072).ignoresSafeArea()
+                PigTheme.bgCarbon.ignoresSafeArea()
 
                 Form {
-                    // MARK: - Folder Library
                     Section("Pasta de Músicas (iPhone)") {
                         HStack {
                             Label("Pasta Raiz", systemImage: "folder.fill")
                             Spacer()
                             Text(library.rootFolderName ?? "Não definida")
-                                .foregroundColor(.white.opacity(0.6))
+                                .foregroundColor(PigTheme.textSecondary)
                                 .lineLimit(1)
                         }
 
@@ -30,7 +27,7 @@ struct SettingsView: View {
                             showFolderPicker = true
                         } label: {
                             Label("Selecionar / Trocar Pasta de Músicas", systemImage: "folder.badge.plus")
-                                .foregroundColor(Color(red: 0.28, green: 0.64, blue: 1.0))
+                                .foregroundColor(PigTheme.amberGlow)
                         }
 
                         Button {
@@ -40,25 +37,23 @@ struct SettingsView: View {
                                 .foregroundColor(.white)
                         }
                     }
-                    .listRowBackground(Color(red: 0.08, green: 0.095, blue: 0.145))
+                    .listRowBackground(PigTheme.bgElevated)
 
-                    // MARK: - Audio & Visual Preferences
-                    Section("Áudio e Visual") {
+                    Section("Áudio e Painel") {
                         Picker("Estilo do VU Meter", selection: $audio.vuMeterStyle) {
                             ForEach(VUMeterStyle.allCases) { style in
                                 Text(style.displayName).tag(style)
                             }
                         }
 
-                        Toggle("Limiter Anti-Clip (Fader +10 dB)", isOn: $audio.antiClipEnabled)
-                            .tint(Color(red: 0.16, green: 0.50, blue: 1.0))
+                        Toggle("Limiter Anti-Clip (Ganho +10 dB)", isOn: $audio.antiClipEnabled)
+                            .tint(PigTheme.fireOrange)
 
                         Toggle("Manter Tela Sempre Ligada", isOn: $audio.keepScreenAwake)
-                            .tint(Color(red: 0.16, green: 0.50, blue: 1.0))
+                            .tint(PigTheme.fireOrange)
                     }
-                    .listRowBackground(Color(red: 0.08, green: 0.095, blue: 0.145))
+                    .listRowBackground(PigTheme.bgElevated)
 
-                    // MARK: - Wi-Fi Transfer from PC
                     Section {
                         Toggle(
                             "Ativar Envio via Wi-Fi (PC -> iPhone)",
@@ -73,16 +68,16 @@ struct SettingsView: View {
                                 }
                             )
                         )
-                        .tint(Color(red: 0.16, green: 0.50, blue: 1.0))
+                        .tint(PigTheme.fireOrange)
 
                         if wifiServer.isRunning && !wifiServer.serverURL.isEmpty {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("Abra este endereço no navegador do seu PC (no mesmo Wi-Fi):")
                                     .font(.caption)
-                                    .foregroundColor(.white.opacity(0.6))
+                                    .foregroundColor(PigTheme.textSecondary)
                                 Text(wifiServer.serverURL)
                                     .font(.system(size: 16, weight: .bold, design: .monospaced))
-                                    .foregroundColor(Color(red: 0.30, green: 0.66, blue: 1.0))
+                                    .foregroundColor(PigTheme.amberGlow)
                                     .textSelection(.enabled)
                                 if !wifiServer.lastReceivedFile.isEmpty {
                                     Text("Último recebido: \(wifiServer.lastReceivedFile)")
@@ -96,48 +91,41 @@ struct SettingsView: View {
                         if let err = wifiServer.errorMessage {
                             Text(err)
                                 .font(.caption)
-                                .foregroundColor(.orange)
+                                .foregroundColor(PigTheme.amberGlow)
                         }
                     } header: {
                         Text("Transferência Wi-Fi")
                     } footer: {
-                        Text("As músicas enviadas aparecem automaticamente na pasta \"Recebidas\" dentro de MÚSICAS.")
+                        Text("As músicas enviadas aparecem automaticamente na pasta \"Recebidas\" dentro da aba Pastas.")
                     }
-                    .listRowBackground(Color(red: 0.08, green: 0.095, blue: 0.145))
+                    .listRowBackground(PigTheme.bgElevated)
 
-                    // MARK: - About
                     Section("Sobre") {
                         HStack {
                             Text("PIGPLAYER iOS")
                             Spacer()
-                            Text("v1.0.0")
-                                .foregroundColor(.white.opacity(0.5))
+                            Text("v2.0 — Original Edition")
+                                .foregroundColor(PigTheme.textSecondary)
                         }
                         HStack {
-                            Text("Controles Tela Bloqueada / Bluetooth")
+                            Text("Tela Bloqueada & Bluetooth")
                             Spacer()
                             Text("Ativo")
                                 .foregroundColor(.green)
                         }
                     }
-                    .listRowBackground(Color(red: 0.08, green: 0.095, blue: 0.145))
+                    .listRowBackground(PigTheme.bgElevated)
                 }
                 .scrollContentBackground(.hidden)
             }
             .navigationTitle("Configurações")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Fechar") { dismiss() }
-                        .fontWeight(.bold)
-                        .foregroundColor(Color(red: 0.30, green: 0.64, blue: 1.0))
-                }
-            }
             .sheet(isPresented: $showFolderPicker) {
                 FolderPicker { url in
                     library.selectRootFolder(url: url)
                 }
             }
         }
+        .tint(PigTheme.amberGlow)
     }
 }

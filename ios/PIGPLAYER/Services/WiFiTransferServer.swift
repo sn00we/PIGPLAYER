@@ -250,21 +250,21 @@ final class WiFiTransferServer: ObservableObject {
           <meta name="viewport" content="width=device-width,initial-scale=1" />
           <title>PIGPLAYER — Enviar Músicas via Wi-Fi</title>
           <style>
-            body { margin:0; font-family:-apple-system,Segoe UI,sans-serif; background:#090b10; color:#eef3ff; display:flex; align-items:center; justify-content:center; min-height:100vh; padding:20px; }
-            .card { width:100%; max-width:460px; background:#121622; border:1px solid rgba(56,120,255,.3); border-radius:20px; padding:26px; box-shadow:0 20px 60px rgba(0,0,0,.6); }
-            h1 { margin:0 0 6px; font-size:24px; letter-spacing:1px; }
-            h1 span { color:#2d7cff; font-style:italic; }
-            p { color:#98a4c2; font-size:14px; margin:0 0 18px; }
-            label { display:block; font-size:12px; color:#8f9db9; margin-bottom:6px; text-transform:uppercase; }
-            input[type=text] { width:100%; box-sizing:border-box; padding:12px; border-radius:12px; border:1px solid #28324c; background:#0b0e16; color:#fff; margin-bottom:14px; }
-            input[type=file] { width:100%; color:#b7c3de; margin-bottom:16px; }
-            button { width:100%; padding:14px; border:none; border-radius:12px; background:linear-gradient(135deg,#256eff,#1549c7); color:#fff; font-weight:700; font-size:15px; cursor:pointer; }
-            #status { margin-top:14px; font-size:13px; color:#69a6ff; min-height:20px; }
+            body { margin:0; font-family:-apple-system,Segoe UI,sans-serif; background:#09090b; color:#f4f4f6; display:flex; align-items:center; justify-content:center; min-height:100vh; padding:20px; }
+            .card { width:100%; max-width:460px; background:#141418; border:1px solid rgba(255,106,0,.35); border-radius:22px; padding:26px; box-shadow:0 20px 60px rgba(0,0,0,.65); }
+            h1 { margin:0 0 6px; font-size:24px; letter-spacing:1px; font-weight:900; }
+            h1 span { color:#ff6a00; }
+            p { color:#a0a0ad; font-size:14px; margin:0 0 18px; }
+            label { display:block; font-size:12px; color:#9a9aa6; margin-bottom:6px; text-transform:uppercase; font-weight:700; }
+            input[type=text] { width:100%; box-sizing:border-box; padding:12px; border-radius:12px; border:1px solid #2b2b33; background:#0b0b0e; color:#fff; margin-bottom:14px; }
+            input[type=file] { width:100%; color:#c6c6d0; margin-bottom:16px; }
+            button { width:100%; padding:14px; border:none; border-radius:12px; background:linear-gradient(135deg,#ff5a00,#ff941a); color:#000; font-weight:900; font-size:15px; cursor:pointer; }
+            #status { margin-top:14px; font-size:13px; color:#ff9d2e; min-height:20px; }
           </style>
         </head>
         <body>
           <div class="card">
-            <h1>PIG<span>Player</span> Wi-Fi</h1>
+            <h1>PIG<span>PLAYER</span> Wi-Fi</h1>
             <p>Envie seus MP3s ou CDs do computador direto para o iPhone.</p>
             <label>Nome da Pasta / CD (opcional)</label>
             <input id="folder" type="text" placeholder="Ex: Wesley Safadao - Ao Vivo" />

@@ -76,7 +76,7 @@ final class AudioEngineManager: ObservableObject {
         }
     }
 
-    @Published var vuMeterStyle: VUMeterStyle = .classicBlue {
+    @Published var vuMeterStyle: VUMeterStyle = .fireAmber {
         didSet {
             UserDefaults.standard.set(vuMeterStyle.rawValue, forKey: StorageKeys.vuStyle)
         }

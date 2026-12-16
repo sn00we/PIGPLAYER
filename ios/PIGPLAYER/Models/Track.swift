@@ -74,15 +74,15 @@ enum RepeatMode: String, CaseIterable {
 
 /// Visual LED theme options for the real-time stereo VU meter.
 enum VUMeterStyle: String, CaseIterable, Identifiable {
-    case classicBlue = "classic_blue"
-    case proGradient = "pro_gradient"
+    case fireAmber = "fire_amber"
+    case sportSpectrum = "sport_spectrum"
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
-        case .classicBlue: return "Azul Neon (Clássico)"
-        case .proGradient: return "Gradiente Pro (Azul / Ciano / Clip)"
+        case .fireAmber: return "Laranja Fogo (Assinatura)"
+        case .sportSpectrum: return "Esportivo (Âmbar / Ouro / Clip)"
         }
     }
 }

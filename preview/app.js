@@ -11,11 +11,10 @@
     'Voz / Claro':     { gains: [-2, -1, 0, 2, 4, 5, 5, 3, 2, 1], bass: 0 }
   };
 
-  const VU_SEGMENTS = 30;
+  const VU_SEGMENTS = 26;
   const MIN_DB = -40;
   const MAX_DB = 10;
 
-  // State
   let folders = [];
   let activeFolderView = null;
   let queue = [];
@@ -28,15 +27,14 @@
   let faderDB = 0;
   let isMuted = false;
   let isShuffle = false;
-  let repeatMode = 'all'; // off | all | one
+  let repeatMode = 'all';
   let eqEnabled = true;
   let selectedPreset = 'Flat';
   let bandGains = [...EQ_PRESETS['Flat'].gains];
   let bassBoostDB = 0;
   let antiClip = true;
-  let vuStyle = 'classic_blue';
+  let vuStyle = 'fire_amber';
 
-  // Web Audio Graph
   let audioCtx = null;
   let mediaSource = null;
   let eqFilters = [];
@@ -50,15 +48,19 @@
   let smoothL = 0;
   let smoothR = 0;
 
-  // DOM
   const audioEl = document.getElementById('audioPlayer');
   const vuLeftEl = document.getElementById('vuLeft');
   const vuRightEl = document.getElementById('vuRight');
+  const emblemBars = Array.from(document.querySelectorAll('#emblemBars span'));
+  const ambientGlow = document.getElementById('ambientGlow');
   const dbValueEl = document.getElementById('dbValue');
   const dbUnitEl = document.getElementById('dbUnit');
+  const gainDot = document.getElementById('gainDot');
   const faderArea = document.getElementById('faderArea');
   const faderKnob = document.getElementById('faderKnob');
+  const faderFill = document.getElementById('faderFill');
   const btnMute = document.getElementById('btnMute');
+  const btnZeroDB = document.getElementById('btnZeroDB');
   const btnPlay = document.getElementById('btnPlay');
   const playIcon = document.getElementById('playIcon');
   const btnPrev = document.getElementById('btnPrev');
@@ -66,6 +68,7 @@
   const btnShuffle = document.getElementById('btnShuffle');
   const btnRepeat = document.getElementById('btnRepeat');
   const repeatOneBadge = document.getElementById('repeatOneBadge');
+  const trackFolderChip = document.getElementById('trackFolderChip');
   const trackSubtitleEl = document.getElementById('trackSubtitle');
   const trackTitleEl = document.getElementById('trackTitle');
   const scrubberTrack = document.getElementById('scrubberTrack');
@@ -73,9 +76,24 @@
   const scrubberThumb = document.getElementById('scrubberThumb');
   const timeElapsedEl = document.getElementById('timeElapsed');
   const timeTotalEl = document.getElementById('timeTotal');
-  const eqActiveDot = document.getElementById('eqActiveDot');
+  const topEqText = document.getElementById('topEqText');
+  const topEqDot = document.getElementById('topEqDot');
 
-  // Build VU LEDs
+  // Tabs Navigation
+  function switchTab(name) {
+    document.querySelectorAll('.tab-view').forEach((v) => v.classList.toggle('active', v.id === `tab-${name}`));
+    document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+    if (name === 'folders') renderMusicSheet();
+    if (name === 'eq') syncEQUI();
+  }
+
+  document.querySelectorAll('.tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+  document.getElementById('topEqPill').addEventListener('click', () => switchTab('eq'));
+  document.getElementById('folderChipBtn').addEventListener('click', () => switchTab('folders'));
+
+  // Build Horizontal VU LEDs
   const ledsL = [];
   const ledsR = [];
   for (let i = 0; i < VU_SEGMENTS; i++) {
@@ -98,7 +116,6 @@
     return `${m}:${s}`;
   }
 
-  // Initialize Web Audio DSP Chain
   function ensureAudioContext() {
     if (audioCtx) {
       if (audioCtx.state === 'suspended') audioCtx.resume();
@@ -106,10 +123,8 @@
     }
     const Ctx = window.AudioContext || window.webkitAudioContext;
     audioCtx = new Ctx();
-
     mediaSource = audioCtx.createMediaElementSource(audioEl);
 
-    // 10-band graphic EQ
     eqFilters = EQ_FREQS.map((freq) => {
       const f = audioCtx.createBiquadFilter();
       f.type = 'peaking';
@@ -119,16 +134,12 @@
       return f;
     });
 
-    // Sub-bass low-shelf boost
     bassFilter = audioCtx.createBiquadFilter();
     bassFilter.type = 'lowshelf';
     bassFilter.frequency.value = 70;
     bassFilter.gain.value = 0;
 
-    // Master dB fader
     faderGain = audioCtx.createGain();
-
-    // Anti-Clip Dynamics Limiter
     limiter = audioCtx.createDynamicsCompressor();
     limiter.threshold.value = -2;
     limiter.knee.value = 4;
@@ -136,14 +147,12 @@
     limiter.attack.value = 0.002;
     limiter.release.value = 0.08;
 
-    // Stereo L/R Metering
     const splitter = audioCtx.createChannelSplitter(2);
     analyserL = audioCtx.createAnalyser();
     analyserR = audioCtx.createAnalyser();
     analyserL.fftSize = 512;
     analyserR.fftSize = 512;
 
-    // Connect Chain
     let node = mediaSource;
     for (const f of eqFilters) {
       node.connect(f);
@@ -167,37 +176,30 @@
     if (isMuted || faderDB <= MIN_DB + 0.1) {
       faderGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.015);
     } else {
-      const linear = Math.pow(10, faderDB / 20);
-      faderGain.gain.setTargetAtTime(linear, audioCtx.currentTime, 0.015);
+      faderGain.gain.setTargetAtTime(Math.pow(10, faderDB / 20), audioCtx.currentTime, 0.015);
     }
   }
 
   function applyEQToAudio() {
+    topEqText.textContent = eqEnabled ? `EQ: ${selectedPreset.toUpperCase()}` : 'EQ: OFF';
+    topEqDot.style.opacity = eqEnabled ? '1' : '0.3';
     if (!audioCtx || eqFilters.length !== 10) return;
     eqFilters.forEach((f, idx) => {
-      const g = eqEnabled ? bandGains[idx] : 0;
-      f.gain.setTargetAtTime(g, audioCtx.currentTime, 0.02);
+      f.gain.setTargetAtTime(eqEnabled ? bandGains[idx] : 0, audioCtx.currentTime, 0.02);
     });
-    if (bassFilter) {
-      bassFilter.gain.setTargetAtTime(eqEnabled ? bassBoostDB : 0, audioCtx.currentTime, 0.02);
-    }
-    if (limiter) {
-      limiter.ratio.value = antiClip ? 14 : 1;
-    }
-    eqActiveDot.hidden = !(eqEnabled && (selectedPreset !== 'Flat' || bassBoostDB > 0));
+    if (bassFilter) bassFilter.gain.setTargetAtTime(eqEnabled ? bassBoostDB : 0, audioCtx.currentTime, 0.02);
+    if (limiter) limiter.ratio.value = antiClip ? 14 : 1;
   }
 
-  // Synthesized Paredão Demo Groove (so user can hear fader, EQ, Bass Boost, and VU right away!)
   function startDemoSynth() {
     ensureAudioContext();
     stopDemoSynth();
-    const bassNotes = [55, 55, 65.41, 73.42, 55, 55, 82.41, 73.42]; // A1 / C2 / D2 / E2
+    const bassNotes = [55, 55, 65.41, 73.42, 55, 55, 82.41, 73.42];
     demoInterval = setInterval(() => {
       if (!isPlaying || !isDemoMode || !audioCtx) return;
       const now = audioCtx.currentTime;
       const beat = demoStep % 8;
 
-      // Punchy Sub Kick on 0, 2, 4, 6
       if (beat % 2 === 0) {
         const osc = audioCtx.createOscillator();
         const g = audioCtx.createGain();
@@ -212,7 +214,6 @@
         osc.stop(now + 0.25);
       }
 
-      // Bassline Groove
       const bassOsc = audioCtx.createOscillator();
       const bassG = audioCtx.createGain();
       const pan = audioCtx.createStereoPanner();
@@ -227,7 +228,6 @@
       bassOsc.start(now);
       bassOsc.stop(now + 0.23);
 
-      // Hi-hat / Piseiro groove sparkle
       const hiOsc = audioCtx.createOscillator();
       const hiG = audioCtx.createGain();
       const hiPan = audioCtx.createStereoPanner();
@@ -256,9 +256,10 @@
     }
   }
 
-  // Real-time 60fps Stereo VU Meter Loop
+  // Real-time 60fps Horizontal Stereo VU Meter + Emblem Reactive Pulse
   const bufL = new Float32Array(512);
   const bufR = new Float32Array(512);
+  const baseHeights = [24, 42, 56, 38, 22];
 
   function computeChannelNorm(analyser, buf) {
     if (!analyser || !isPlaying || isMuted) return 0;
@@ -270,21 +271,17 @@
     return Math.max(0, Math.min(1, (db + 40) / 44));
   }
 
-  function paintVUColumn(leds, norm) {
+  function paintVUStrip(leds, norm) {
     const litCount = Math.round(norm * VU_SEGMENTS);
-    for (let topIdx = 0; topIdx < VU_SEGMENTS; topIdx++) {
-      const bottomIdx = (VU_SEGMENTS - 1) - topIdx;
-      const el = leds[topIdx];
+    for (let i = 0; i < VU_SEGMENTS; i++) {
+      const el = leds[i];
       el.className = 'vu-led';
-      if (bottomIdx < litCount) {
-        const ratio = bottomIdx / (VU_SEGMENTS - 1);
-        if (vuStyle === 'pro_gradient') {
-          if (ratio > 0.88) el.classList.add('lit-red');
-          else if (ratio > 0.72) el.classList.add('lit-cyan');
-          else el.classList.add('lit-blue');
-        } else {
-          el.classList.add(ratio > 0.85 ? 'lit-cyan' : 'lit-blue');
-        }
+      if (i < litCount) {
+        const ratio = i / (VU_SEGMENTS - 1);
+        if (ratio > 0.88) el.classList.add('lit-red');
+        else if (vuStyle === 'sport_spectrum' && ratio > 0.72) el.classList.add('lit-gold');
+        else if (ratio > 0.62) el.classList.add('lit-amber');
+        else el.classList.add('lit-fire');
       }
     }
   }
@@ -294,39 +291,49 @@
     const targetR = computeChannelNorm(analyserR, bufR);
     smoothL += (targetL - smoothL) * (targetL > smoothL ? 0.55 : 0.2);
     smoothR += (targetR - smoothR) * (targetR > smoothR ? 0.55 : 0.2);
-    paintVUColumn(ledsL, smoothL);
-    paintVUColumn(ledsR, smoothR);
+    paintVUStrip(ledsL, smoothL);
+    paintVUStrip(ledsR, smoothR);
+
+    const energy = (smoothL + smoothR) * 0.5;
+    ambientGlow.style.opacity = String(0.55 + energy * 0.65);
+    emblemBars.forEach((bar, idx) => {
+      const boost = isPlaying ? energy * (idx === 2 ? 28 : 20) : 0;
+      bar.style.height = `${Math.min(74, baseHeights[idx] + boost)}px`;
+    });
+
     requestAnimationFrame(renderVULoop);
   }
   requestAnimationFrame(renderVULoop);
 
-  // Fader Interaction
+  // Horizontal Gain Deck Interaction
   function updateFaderUI() {
-    const pct = (faderDB - MIN_DB) / (MAX_DB - MIN_DB);
-    const topPct = 90 - pct * 80; // Keeps knob comfortably inside track
-    faderKnob.style.top = `${topPct}%`;
+    const pct = ((faderDB - MIN_DB) / (MAX_DB - MIN_DB)) * 100;
+    faderKnob.style.left = `${pct}%`;
+    faderFill.style.width = `${pct}%`;
+    faderFill.style.opacity = isMuted ? '0.22' : '1';
+    gainDot.classList.toggle('muted', isMuted);
+    btnMute.classList.toggle('muted', isMuted);
+    btnZeroDB.classList.toggle('active', Math.round(faderDB) === 0);
 
     if (isMuted) {
-      dbValueEl.textContent = 'MUTE';
-      dbValueEl.classList.add('muted-text');
+      dbValueEl.textContent = 'SILENCIADO';
+      dbValueEl.className = 'muted-text';
       dbUnitEl.hidden = true;
-      btnMute.classList.add('muted');
     } else {
       const rounded = Math.round(faderDB);
       dbValueEl.textContent = rounded > 0 ? `+${rounded}` : `${rounded}`;
-      dbValueEl.classList.remove('muted-text');
+      dbValueEl.className = rounded > 0 ? 'boosted' : '';
       dbUnitEl.hidden = false;
-      btnMute.classList.remove('muted');
     }
     applyFaderToAudio();
   }
 
   let draggingFader = false;
-  function handleFaderPointer(clientY) {
+  function handleFaderPointer(clientX) {
     const rect = faderArea.getBoundingClientRect();
-    const pad = 27;
-    const clamped = Math.max(rect.top + pad, Math.min(rect.bottom - pad, clientY));
-    const norm = 1 - (clamped - (rect.top + pad)) / Math.max(1, rect.height - pad * 2);
+    const pad = 13;
+    const clamped = Math.max(rect.left + pad, Math.min(rect.right - pad, clientX));
+    const norm = (clamped - (rect.left + pad)) / Math.max(1, rect.width - pad * 2);
     let db = MIN_DB + norm * (MAX_DB - MIN_DB);
     if (Math.abs(db) < 0.8) db = 0;
     faderDB = Math.round(db);
@@ -336,19 +343,19 @@
   faderArea.addEventListener('pointerdown', (e) => {
     draggingFader = true;
     faderArea.setPointerCapture(e.pointerId);
-    handleFaderPointer(e.clientY);
+    handleFaderPointer(e.clientX);
   });
   faderArea.addEventListener('pointermove', (e) => {
-    if (draggingFader) handleFaderPointer(e.clientY);
+    if (draggingFader) handleFaderPointer(e.clientX);
   });
   faderArea.addEventListener('pointerup', () => { draggingFader = false; });
-  faderArea.addEventListener('dblclick', () => {
-    faderDB = 0;
-    updateFaderUI();
-  });
 
   btnMute.addEventListener('click', () => {
     isMuted = !isMuted;
+    updateFaderUI();
+  });
+  btnZeroDB.addEventListener('click', () => {
+    faderDB = 0;
     updateFaderUI();
   });
 
@@ -375,8 +382,9 @@
     currentIndex = Math.max(0, queue.indexOf(track));
     isDemoMode = Boolean(track.isDemo);
 
-    trackSubtitleEl.textContent = track.folderName.toUpperCase();
+    trackFolderChip.textContent = track.folderName.toUpperCase();
     trackTitleEl.textContent = track.title.toUpperCase();
+    trackSubtitleEl.textContent = track.folderName;
 
     if (isDemoMode) {
       audioEl.pause();
@@ -389,14 +397,6 @@
         isPlaying = true;
         updatePlayIcon();
       }).catch(() => {});
-    }
-
-    if ('mediaSession' in navigator) {
-      navigator.mediaSession.metadata = new MediaMetadata({
-        title: track.title,
-        artist: track.folderName,
-        album: 'PIGPLAYER'
-      });
     }
   }
 
@@ -424,7 +424,7 @@
   });
 
   function playNext() {
-    if (queue.length === 0) return;
+    if (!queue.length) return;
     if (isShuffle && queue.length > 1) {
       let nextIdx = currentIndex;
       while (nextIdx === currentIndex) nextIdx = Math.floor(Math.random() * queue.length);
@@ -442,7 +442,7 @@
   }
 
   function playPrev() {
-    if (queue.length === 0) return;
+    if (!queue.length) return;
     if (!isDemoMode && audioEl.currentTime > 3) {
       audioEl.currentTime = 0;
       return;
@@ -454,31 +454,21 @@
 
   btnNext.addEventListener('click', playNext);
   btnPrev.addEventListener('click', playPrev);
-
   btnShuffle.addEventListener('click', () => {
     isShuffle = !isShuffle;
     btnShuffle.classList.toggle('active', isShuffle);
   });
-
   btnRepeat.addEventListener('click', () => {
     repeatMode = repeatMode === 'off' ? 'all' : repeatMode === 'all' ? 'one' : 'off';
     btnRepeat.classList.toggle('active', repeatMode !== 'off');
     repeatOneBadge.hidden = repeatMode !== 'one';
   });
 
-  audioEl.addEventListener('timeupdate', () => {
-    if (!isDemoMode) updateScrubberUI(audioEl.currentTime, audioEl.duration);
-  });
-  audioEl.addEventListener('loadedmetadata', () => {
-    if (!isDemoMode) updateScrubberUI(0, audioEl.duration);
-  });
+  audioEl.addEventListener('timeupdate', () => { if (!isDemoMode) updateScrubberUI(audioEl.currentTime, audioEl.duration); });
+  audioEl.addEventListener('loadedmetadata', () => { if (!isDemoMode) updateScrubberUI(0, audioEl.duration); });
   audioEl.addEventListener('ended', () => {
-    if (repeatMode === 'one') {
-      audioEl.currentTime = 0;
-      audioEl.play();
-    } else {
-      playNext();
-    }
+    if (repeatMode === 'one') { audioEl.currentTime = 0; audioEl.play(); }
+    else playNext();
   });
 
   scrubberTrack.addEventListener('click', (e) => {
@@ -492,7 +482,7 @@
     }
   });
 
-  // Folder Library Scanner (Groups all nested subfolders!)
+  // Folder Library
   const folderInput = document.getElementById('folderInput');
   const configFolderInput = document.getElementById('configFolderInput');
   const musicListContainer = document.getElementById('musicListContainer');
@@ -501,7 +491,6 @@
   const rootFolderLabel = document.getElementById('rootFolderLabel');
   const libraryCountLabel = document.getElementById('libraryCountLabel');
   const musicSearch = document.getElementById('musicSearch');
-
   const AUDIO_EXTS = new Set(['mp3', 'm4a', 'wav', 'aac', 'flac', 'ogg', 'webm']);
 
   function loadDemoLibrary() {
@@ -509,8 +498,8 @@
       name: 'Sua Música - Demo Paredão',
       tracks: [{
         id: 'demo-1',
-        title: 'ECLIPSE TOTAL (BATIDA DEMO)',
-        folderName: 'WESLEY SAFADÃO - PAREDÃO DEMO',
+        title: 'PIGPLAYER DEMO BASS',
+        folderName: 'Sua Música - Demo Paredão',
         isDemo: true
       }]
     }];
@@ -525,22 +514,16 @@
   function handleFolderFiles(fileList) {
     const files = Array.from(fileList || []);
     if (!files.length) return;
-
     const map = new Map();
     let rootName = 'Pasta Selecionada';
 
     for (const file of files) {
       const ext = (file.name.split('.').pop() || '').toLowerCase();
       if (!AUDIO_EXTS.has(ext)) continue;
-
       const rel = file.webkitRelativePath || file.name;
       const parts = rel.split('/');
       if (parts.length > 1) rootName = parts[0];
-
-      const folderName = parts.length >= 3
-        ? parts[parts.length - 2]
-        : parts.length === 2 ? parts[0] : 'Músicas';
-
+      const folderName = parts.length >= 3 ? parts[parts.length - 2] : parts.length === 2 ? parts[0] : 'Músicas';
       if (!map.has(folderName)) map.set(folderName, []);
       map.get(folderName).push({
         id: rel,
@@ -574,13 +557,11 @@
   folderInput.addEventListener('change', (e) => handleFolderFiles(e.target.files));
   configFolderInput.addEventListener('change', (e) => {
     handleFolderFiles(e.target.files);
-    closeSheet('configSheet');
-    openSheet('musicSheet');
+    switchTab('folders');
   });
-
   document.getElementById('btnLoadDemo').addEventListener('click', () => {
     loadDemoLibrary();
-    closeSheet('configSheet');
+    switchTab('player');
   });
 
   function renderMusicSheet() {
@@ -590,11 +571,9 @@
     if (!activeFolderView) {
       musicSheetTitle.textContent = 'Pastas de Músicas';
       btnFolderBack.hidden = true;
-
       const visible = folders.filter((f) =>
         !q || f.name.toLowerCase().includes(q) || f.tracks.some((t) => t.title.toLowerCase().includes(q))
       );
-
       visible.forEach((folder) => {
         const btn = document.createElement('button');
         btn.className = 'list-item';
@@ -616,11 +595,7 @@
     } else {
       musicSheetTitle.textContent = activeFolderView.name;
       btnFolderBack.hidden = false;
-
-      const visibleTracks = activeFolderView.tracks.filter((t) =>
-        !q || t.title.toLowerCase().includes(q)
-      );
-
+      const visibleTracks = activeFolderView.tracks.filter((t) => !q || t.title.toLowerCase().includes(q));
       visibleTracks.forEach((track, idx) => {
         const current = queue[currentIndex];
         const isCurrent = current && current.id === track.id;
@@ -632,11 +607,11 @@
             <div class="list-title">${track.title}</div>
             <div class="list-sub">${track.folderName}</div>
           </div>
-          ${isCurrent ? '<span style="color:#4994ff;font-weight:800;">●</span>' : ''}
+          ${isCurrent ? '<span style="color:#ff951e;font-weight:900;">●</span>' : ''}
         `;
         btn.addEventListener('click', () => {
           playTrack(track, activeFolderView.tracks);
-          closeSheet('musicSheet');
+          switchTab('player');
         });
         musicListContainer.appendChild(btn);
       });
@@ -650,7 +625,7 @@
   });
   musicSearch.addEventListener('input', renderMusicSheet);
 
-  // Equalizer Sheet UI
+  // Equalizer UI
   const presetChipsEl = document.getElementById('presetChips');
   const eqBandsGrid = document.getElementById('eqBandsGrid');
   const eqEnabledToggle = document.getElementById('eqEnabledToggle');
@@ -669,7 +644,7 @@
     const col = document.createElement('div');
     col.className = 'eq-band-col';
     col.innerHTML = `
-      <span class="eq-band-val" id="eqVal${idx}">0</span>
+      <span class="eq-band-val">0</span>
       <div class="eq-band-slider-wrap">
         <input class="eq-band-slider" type="range" min="-12" max="12" step="1" value="0" />
       </div>
@@ -710,88 +685,35 @@
     eqPresetLabel.textContent = `Preset: ${selectedPreset}`;
     btnFlat.classList.toggle('active', selectedPreset === 'Flat');
     eqSlidersCard.style.opacity = eqEnabled ? '1' : '0.45';
-
-    presetChipsEl.querySelectorAll('.preset-chip').forEach((chip) => {
-      chip.classList.toggle('active', chip.dataset.preset === selectedPreset);
+    presetChipsEl.querySelectorAll('.preset-chip').forEach((c) => {
+      c.classList.toggle('active', c.dataset.preset === selectedPreset);
     });
-
     bandGains.forEach((g, idx) => {
       bandSliderEls[idx].value = g;
       bandSliderEls[idx].disabled = !eqEnabled;
       bandValEls[idx].textContent = g > 0 ? `+${g}` : `${g}`;
     });
-
     bassBoostSlider.value = bassBoostDB;
     bassBoostSlider.disabled = !eqEnabled;
     bassBoostValue.textContent = `+${bassBoostDB} dB`;
     antiClipToggle.checked = antiClip;
     configAntiClip.checked = antiClip;
+    applyEQToAudio();
   }
 
-  eqEnabledToggle.addEventListener('change', () => {
-    eqEnabled = eqEnabledToggle.checked;
-    syncEQUI();
-    applyEQToAudio();
-  });
-
+  eqEnabledToggle.addEventListener('change', () => { eqEnabled = eqEnabledToggle.checked; syncEQUI(); });
   btnFlat.addEventListener('click', () => {
     eqEnabled = true;
     selectedPreset = 'Flat';
     bandGains = [...EQ_PRESETS['Flat'].gains];
     bassBoostDB = 0;
     syncEQUI();
-    applyEQToAudio();
   });
+  bassBoostSlider.addEventListener('input', () => { bassBoostDB = Number(bassBoostSlider.value); syncEQUI(); });
+  antiClipToggle.addEventListener('change', () => { antiClip = antiClipToggle.checked; syncEQUI(); });
+  configAntiClip.addEventListener('change', () => { antiClip = configAntiClip.checked; syncEQUI(); });
+  document.getElementById('vuStyleSelect').addEventListener('change', (e) => { vuStyle = e.target.value; });
 
-  bassBoostSlider.addEventListener('input', () => {
-    bassBoostDB = Number(bassBoostSlider.value);
-    syncEQUI();
-    applyEQToAudio();
-  });
-
-  function setAntiClip(val) {
-    antiClip = val;
-    syncEQUI();
-    applyEQToAudio();
-  }
-  antiClipToggle.addEventListener('change', () => setAntiClip(antiClipToggle.checked));
-  configAntiClip.addEventListener('change', () => setAntiClip(configAntiClip.checked));
-
-  document.getElementById('vuStyleSelect').addEventListener('change', (e) => {
-    vuStyle = e.target.value;
-  });
-
-  // Sheets Open/Close
-  function openSheet(id) {
-    document.getElementById(id).hidden = false;
-  }
-  function closeSheet(id) {
-    document.getElementById(id).hidden = true;
-  }
-
-  document.getElementById('btnMusic').addEventListener('click', () => {
-    renderMusicSheet();
-    openSheet('musicSheet');
-  });
-  document.getElementById('btnEQ').addEventListener('click', () => {
-    syncEQUI();
-    openSheet('eqSheet');
-  });
-  document.getElementById('btnConfig').addEventListener('click', () => {
-    syncEQUI();
-    openSheet('configSheet');
-  });
-
-  document.querySelectorAll('[data-close]').forEach((btn) => {
-    btn.addEventListener('click', () => closeSheet(btn.dataset.close));
-  });
-  document.querySelectorAll('.sheet-overlay').forEach((overlay) => {
-    overlay.addEventListener('click', (e) => {
-      if (e.target === overlay) overlay.hidden = true;
-    });
-  });
-
-  // Init
   loadDemoLibrary();
   updateFaderUI();
   syncEQUI();

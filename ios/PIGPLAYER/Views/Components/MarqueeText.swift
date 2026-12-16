@@ -14,7 +14,7 @@ struct MarqueeText: View {
         GeometryReader { geo in
             let needsScroll = textWidth > geo.size.width + 4
 
-            ZStack(alignment: .leading) {
+            ZStack(alignment: needsScroll ? .leading : .center) {
                 Text(text)
                     .font(font)
                     .foregroundColor(color)
@@ -36,7 +36,7 @@ struct MarqueeText: View {
                     )
                     .offset(x: needsScroll ? offset : 0)
             }
-            .frame(width: geo.size.width, alignment: .leading)
+            .frame(width: geo.size.width, alignment: needsScroll ? .leading : .center)
             .clipped()
             .onChange(of: geo.size.width) { newWidth in
                 containerWidth = newWidth
