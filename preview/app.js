@@ -58,6 +58,7 @@
   const gainDeck = document.getElementById('gainDeck');
   const overdriveAlert = document.getElementById('overdriveAlert');
   const overdriveAlertText = document.getElementById('overdriveAlertText');
+  const gainDot = document.getElementById('gainDot');
   const faderArea = document.getElementById('faderArea');
   const faderKnob = document.getElementById('faderKnob');
   const faderFill = document.getElementById('faderFill');
@@ -313,16 +314,14 @@
     const isOver = !isMuted && faderDB > 0;
     const isExtreme = !isMuted && faderDB >= 8;
 
-    // Keep 54px metallic knob comfortably inside rail
-    const railPct = 8 + (pct / 100) * 84;
-    faderKnob.style.left = `${railPct}%`;
-    faderKnob.classList.toggle('hot', isOver);
-    faderFill.style.width = `${Math.max(2, railPct - 2)}%`;
-    faderFill.style.opacity = isMuted ? '0.18' : '1';
+    faderKnob.style.left = `${pct}%`;
+    faderFill.style.width = `${pct}%`;
+    faderFill.style.opacity = isMuted ? '0.22' : '1';
     faderFill.style.background = isExtreme
       ? 'linear-gradient(90deg, #ff5a00, #ff2a32)'
       : 'linear-gradient(90deg, #ff5a00, #ff951e)';
 
+    gainDot.classList.toggle('muted', isMuted || isOver);
     btnMute.classList.toggle('muted', isMuted);
     btnZeroDB.classList.toggle('active', Math.round(faderDB) === 0);
 
@@ -333,7 +332,7 @@
     overdriveAlertText.textContent = isExtreme ? 'CUIDADO!! GANHO EXTREMO' : 'CUIDADO!! ACIMA DE 0 dB';
 
     if (isMuted) {
-      dbValueEl.textContent = 'MUTE';
+      dbValueEl.textContent = 'SILENCIADO';
       dbValueEl.className = 'muted-text';
       dbUnitEl.hidden = true;
     } else {
@@ -348,7 +347,7 @@
   let draggingFader = false;
   function handleFaderPointer(clientX) {
     const rect = faderArea.getBoundingClientRect();
-    const pad = 27;
+    const pad = 13;
     const clamped = Math.max(rect.left + pad, Math.min(rect.right - pad, clientX));
     const norm = (clamped - (rect.left + pad)) / Math.max(1, rect.width - pad * 2);
     let db = MIN_DB + norm * (MAX_DB - MIN_DB);
@@ -356,10 +355,6 @@
     faderDB = Math.round(db);
     updateFaderUI();
   }
-  faderArea.addEventListener('dblclick', () => {
-    faderDB = 0;
-    updateFaderUI();
-  });
 
   faderArea.addEventListener('pointerdown', (e) => {
     draggingFader = true;

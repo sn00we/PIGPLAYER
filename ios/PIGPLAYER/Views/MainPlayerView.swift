@@ -89,6 +89,13 @@ struct MainPlayerView: View {
             // Hero Artwork + Track Identity Card
             heroArtworkCard
 
+            // Horizontal Sports-Car Stereo L/R VU Meter
+            VUMeterView(
+                leftLevel: audio.leftLevel,
+                rightLevel: audio.rightLevel,
+                style: audio.vuMeterStyle
+            )
+
             // Progress Scrubber + Ergonomic Automotive Transport Controls
             VStack(spacing: 10) {
                 progressScrubber
@@ -96,12 +103,9 @@ struct MainPlayerView: View {
             }
             .padding(.horizontal, 4)
 
-            // Unified Horizontal Pro Mixer Deck (VU L/R + Scale + 3D Metallic Fader + Overdrive Alert)
+            // Horizontal Gain / dB Deck + MUTE + 0 dB Reset
             ProFaderView(
                 valueDB: $audio.faderDB,
-                leftLevel: audio.leftLevel,
-                rightLevel: audio.rightLevel,
-                vuStyle: audio.vuMeterStyle,
                 isMuted: audio.isMuted,
                 onToggleMute: { audio.toggleMute() }
             )
