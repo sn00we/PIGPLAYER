@@ -3,6 +3,9 @@ name: Build PIGPLAYER iOS (.ipa)
 on:
   push:
     branches: [ main, master ]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/build-ios.yml'
   workflow_dispatch:
 
 concurrency:

@@ -1,0 +1,57 @@
+name: Build PIGPLAYER Android (.apk)
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'ANDROID/**'
+      - '.github/workflows/build-android.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: pigplayer-android-build
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    name: Compilar PIGPLAYER para Android & Tablet (.apk)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Baixar código do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Configurar Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Compilar PIGPLAYER.apk (Release / Celular + Tablet)
+        working-directory: ANDROID
+        run: gradle assembleRelease --no-daemon
+
+      - name: Preparar PIGPLAYER.apk
+        working-directory: ANDROID
+        run: |
+          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK_PATH" ]; then
+            echo "Erro: APK não encontrado em $APK_PATH"
+            ls -la app/build/outputs/apk/release/ || true
+            exit 1
+          fi
+          mkdir -p dist
+          cp "$APK_PATH" dist/PIGPLAYER.apk
+          ls -lh dist/PIGPLAYER.apk
+
+      - name: Disponibilizar PIGPLAYER.apk para download
+        uses: actions/upload-artifact@v4
+        with:
+          name: PIGPLAYER-Android-APK
+          path: ANDROID/dist/PIGPLAYER.apk
+          retention-days: 30
