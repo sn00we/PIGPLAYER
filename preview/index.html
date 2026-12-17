@@ -477,6 +477,21 @@
         </div>
       </div>
 
+      <!-- SMART PLAYLIST FOLDER PICKER SHEET (Add multiple tracks by browsing folders) -->
+      <div class="queue-overlay" id="plFolderPickerOverlay" hidden>
+        <div class="queue-sheet" style="height:82%;">
+          <div class="sheet-handle"></div>
+          <div class="queue-header">
+            <button id="btnPickerBack" type="button" hidden>&larr; Pastas</button>
+            <h3 id="plFolderPickerTitle">Escolher Pasta</h3>
+            <button id="btnCloseFolderPicker" type="button">Fechar</button>
+          </div>
+          <input type="search" id="plPickerSearch" class="carbon-search" placeholder="Buscar pasta ou música..." />
+          <div class="scroll-list" id="plFolderPickerList"></div>
+          <button class="refresh-primary-btn" id="btnConfirmPickerAdd" type="button" hidden style="height:44px;font-size:13.5px;">Adicionar músicas</button>
+        </div>
+      </div>
+
       <audio id="audioPlayer" crossorigin="anonymous"></audio>
     </div>
 

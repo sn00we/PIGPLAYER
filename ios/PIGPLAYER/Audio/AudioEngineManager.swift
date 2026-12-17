@@ -209,6 +209,8 @@ final class AudioEngineManager: ObservableObject {
     private let inputMixer = AVAudioMixerNode()
     // 10 graphic bands + 1 Bass Boost (60Hz) + 2 Loudness contour bands + 1 Sub-sonic HPF (30Hz)
     private let eqNode = AVAudioUnitEQ(numberOfBands: 14)
+    /// Parallel Aux Send mixer feeding the reverb unit (kept at 0.0 in OFF mode so zero echo can ever leak).
+    private let reverbSendMixer = AVAudioMixerNode()
     private let reverbNode = AVAudioUnitReverb()
     private let faderMixer = AVAudioMixerNode()
     private let peakLimiter: AVAudioUnitEffect
@@ -393,19 +395,20 @@ final class AudioEngineManager: ObservableObject {
         engine.attach(playerNode)
         engine.attach(inputMixer)
         engine.attach(eqNode)
+        engine.attach(reverbSendMixer)
         engine.attach(reverbNode)
         engine.attach(faderMixer)
         engine.attach(peakLimiter)
         engine.attach(meterMixer)
 
-        // Configure 10 graphic EQ bands + 1 dedicated low-shelf bass boost band.
+        // Configure 10 graphic EQ bands (individual bands are bypassed automatically when at 0 dB).
         for index in 0..<10 {
             let band = eqNode.bands[index]
             band.filterType = .parametric
             band.frequency = EQPreset.frequencies[index]
             band.bandwidth = 1.0
             band.gain = bandGains[index]
-            band.bypass = false
+            band.bypass = abs(bandGains[index]) < 0.05
         }
 
         // Focused musical punch at 60 Hz (avoids muddy <25 Hz sub-rumble)
@@ -414,20 +417,20 @@ final class AudioEngineManager: ObservableObject {
         subBand.frequency = 60.0
         subBand.bandwidth = 0.9
         subBand.gain = bassBoostDB
-        subBand.bypass = false
+        subBand.bypass = bassBoostDB < 0.05
 
-        // Pioneer-style Loudness contour (low-shelf punch + crisp high-shelf air)
+        // Pioneer-style Loudness contour (gentle +4.0 dB low / +3.0 dB high for clean clarity without harshness)
         let loudLow = eqNode.bands[11]
         loudLow.filterType = .lowShelf
         loudLow.frequency = 85.0
-        loudLow.gain = loudnessEnabled ? 5.5 : 0.0
-        loudLow.bypass = false
+        loudLow.gain = loudnessEnabled ? 4.0 : 0.0
+        loudLow.bypass = !loudnessEnabled
 
         let loudHigh = eqNode.bands[12]
         loudHigh.filterType = .highShelf
         loudHigh.frequency = 10000.0
-        loudHigh.gain = loudnessEnabled ? 4.5 : 0.0
-        loudHigh.bypass = false
+        loudHigh.gain = loudnessEnabled ? 3.0 : 0.0
+        loudHigh.bypass = !loudnessEnabled
 
         // Optional 30 Hz sub-sonic high-pass filter for ultra-clean speaker excursion
         let hpfBand = eqNode.bands[13]
@@ -435,9 +438,9 @@ final class AudioEngineManager: ObservableObject {
         hpfBand.frequency = 30.0
         hpfBand.bypass = !subsonicFilterEnabled
 
-        // Calibrate Peak Limiter for transparent studio protection (5ms attack preserves punch, 60ms release)
-        AudioUnitSetParameter(peakLimiter.audioUnit, AudioUnitParameterID(kLimiterParam_AttackTime), kAudioUnitScope_Global, 0, 0.005, 0)
-        AudioUnitSetParameter(peakLimiter.audioUnit, AudioUnitParameterID(kLimiterParam_DecayTime), kAudioUnitScope_Global, 0, 0.060, 0)
+        // Calibrate Peak Limiter for clean, transparent vocal/transient protection
+        AudioUnitSetParameter(peakLimiter.audioUnit, AudioUnitParameterID(kLimiterParam_AttackTime), kAudioUnitScope_Global, 0, 0.002, 0)
+        AudioUnitSetParameter(peakLimiter.audioUnit, AudioUnitParameterID(kLimiterParam_DecayTime), kAudioUnitScope_Global, 0, 0.045, 0)
         AudioUnitSetParameter(peakLimiter.audioUnit, AudioUnitParameterID(kLimiterParam_PreGain), kAudioUnitScope_Global, 0, 0.0, 0)
 
         // Match the iPhone/DAC native output sample rate (typically 48 kHz) to prevent double resampling.
@@ -445,22 +448,37 @@ final class AudioEngineManager: ObservableObject {
         let nativeRate = hwRate > 0 ? hwRate : 48000
         let stereoFormat = AVAudioFormat(standardFormatWithSampleRate: nativeRate, channels: 2)
 
-        // inputMixer automatically handles sample-rate / channel conversion from any audio file.
+        // Console Parallel Aux Send Topology:
+        // Dry Path:  playerNode -> inputMixer -> eqNode -> faderMixer (bus 0) -> peakLimiter -> meterMixer -> mainMixerNode
+        // Aux Path:  eqNode -> reverbSendMixer (0.0 when OFF!) -> reverbNode -> faderMixer (bus 1)
+        // Guarantees 100% pure dry audio with ZERO phantom echo when Live Reverb is OFF.
         engine.connect(playerNode, to: inputMixer, format: stereoFormat)
         engine.connect(inputMixer, to: eqNode, format: stereoFormat)
-        engine.connect(eqNode, to: reverbNode, format: stereoFormat)
-        engine.connect(reverbNode, to: faderMixer, format: stereoFormat)
+
+        let dryPoint = AVAudioConnectionPoint(node: faderMixer, bus: 0)
+        let auxSendPoint = AVAudioConnectionPoint(node: reverbSendMixer, bus: 0)
+        engine.connect(eqNode, to: [dryPoint, auxSendPoint], fromBus: 0, format: stereoFormat)
+
+        engine.connect(reverbSendMixer, to: reverbNode, format: stereoFormat)
+        engine.connect(reverbNode, to: faderMixer, fromBus: 0, toBus: 1, format: stereoFormat)
+
         engine.connect(faderMixer, to: peakLimiter, format: stereoFormat)
         engine.connect(peakLimiter, to: meterMixer, format: stereoFormat)
         engine.connect(meterMixer, to: engine.mainMixerNode, format: stereoFormat)
 
-        applyVolumeGain()
-        applyEqualizerSettings()
-        applyLiveReverbSettings()
+        reverbSendMixer.outputVolume = 0.0
+        reverbNode.bypass = true
+        reverbNode.wetDryMix = 0.0
+
         installVUMeterTap()
 
         engine.prepare()
         try? engine.start()
+
+        // Apply live DSP states AFTER engine.start() so CoreAudio AudioUnits always honor bypass/gain cleanly.
+        applyVolumeGain()
+        applyEqualizerSettings()
+        applyLiveReverbSettings()
     }
 
     private func installVUMeterTap() {
@@ -576,19 +594,39 @@ final class AudioEngineManager: ObservableObject {
     private func applyEqualizerSettings() {
         guard bandGains.count == 10 else { return }
 
-        let hasBandChanges = eqEnabled && (bandGains.contains(where: { abs($0) > 0.01 }) || bassBoostDB > 0.01)
-        let hasPositiveBoost = (eqEnabled && (bandGains.contains(where: { $0 > 0.01 }) || bassBoostDB > 0.01)) || loudnessEnabled
+        let maxGraphicBoost = eqEnabled ? (bandGains.max() ?? 0.0) : 0.0
+        let effectiveBass = eqEnabled ? bassBoostDB : 0.0
+        let loudnessBoost: Float = loudnessEnabled ? 4.0 : 0.0
+        let peakPositiveBoost = max(0.0, max(maxGraphicBoost, effectiveBass) + (loudnessEnabled ? 2.5 : 0.0))
+
+        let hasBandChanges = eqEnabled && (bandGains.contains(where: { abs($0) > 0.05 }) || bassBoostDB > 0.05)
+        let hasPositiveBoost = peakPositiveBoost > 0.05 || loudnessBoost > 0.05
         let isCompletelyFlat = !hasBandChanges && !loudnessEnabled && !subsonicFilterEnabled
 
         // True Bypass when completely FLAT: 100% pure studio signal with zero phase shift!
         eqNode.bypass = isCompletelyFlat
 
-        for idx in 0..<10 {
-            eqNode.bands[idx].gain = eqEnabled ? bandGains[idx] : 0.0
+        // Auto-Headroom prevents loud commercial tracks from slamming the limiter and sounding hoarse/muddy.
+        if isCompletelyFlat {
+            eqNode.globalGain = 0.0
+        } else {
+            eqNode.globalGain = -min(7.5, peakPositiveBoost * 0.55)
         }
-        eqNode.bands[10].gain = eqEnabled ? bassBoostDB : 0.0
-        eqNode.bands[11].gain = loudnessEnabled ? 5.5 : 0.0
-        eqNode.bands[12].gain = loudnessEnabled ? 4.5 : 0.0
+
+        for idx in 0..<10 {
+            let g = eqEnabled ? bandGains[idx] : 0.0
+            eqNode.bands[idx].gain = g
+            eqNode.bands[idx].bypass = abs(g) < 0.05
+        }
+        eqNode.bands[10].gain = effectiveBass
+        eqNode.bands[10].bypass = effectiveBass < 0.05
+
+        eqNode.bands[11].gain = loudnessEnabled ? 4.0 : 0.0
+        eqNode.bands[11].bypass = !loudnessEnabled
+
+        eqNode.bands[12].gain = loudnessEnabled ? 3.0 : 0.0
+        eqNode.bands[12].bypass = !loudnessEnabled
+
         eqNode.bands[13].bypass = !subsonicFilterEnabled
 
         // Engage calibrated Anti-Clip Limiter automatically only when EQ/Bass/Loudness boosts above 0 dB.
@@ -598,8 +636,11 @@ final class AudioEngineManager: ObservableObject {
     private func applyLiveReverbSettings() {
         switch liveReverbMode {
         case .off:
-            reverbNode.wetDryMix = 0
+            // Hard-mute parallel Aux Send + reset + bypass so ZERO echo can ever bleed into dry audio.
+            reverbSendMixer.outputVolume = 0.0
+            reverbNode.wetDryMix = 0.0
             reverbNode.bypass = true
+            reverbNode.reset()
             lastLoadedReverbMode = .off
         case .stage:
             reverbNode.bypass = false
@@ -607,21 +648,24 @@ final class AudioEngineManager: ObservableObject {
                 reverbNode.loadFactoryPreset(.mediumHall)
                 lastLoadedReverbMode = .stage
             }
-            reverbNode.wetDryMix = liveReverbMix
+            reverbNode.wetDryMix = 100.0
+            reverbSendMixer.outputVolume = (liveReverbMix / 100.0) * 0.65
         case .trioEletrico:
             reverbNode.bypass = false
             if lastLoadedReverbMode != .trioEletrico {
                 reverbNode.loadFactoryPreset(.largeHall2)
                 lastLoadedReverbMode = .trioEletrico
             }
-            reverbNode.wetDryMix = liveReverbMix
+            reverbNode.wetDryMix = 100.0
+            reverbSendMixer.outputVolume = (liveReverbMix / 100.0) * 0.72
         case .arena:
             reverbNode.bypass = false
             if lastLoadedReverbMode != .arena {
                 reverbNode.loadFactoryPreset(.cathedral)
                 lastLoadedReverbMode = .arena
             }
-            reverbNode.wetDryMix = min(50.0, liveReverbMix)
+            reverbNode.wetDryMix = 100.0
+            reverbSendMixer.outputVolume = (min(50.0, liveReverbMix) / 100.0) * 0.68
         }
     }
 
@@ -1212,6 +1256,11 @@ final class AudioEngineManager: ObservableObject {
                 self.engine.prepare()
                 try? self.engine.start()
             }
+
+            // Re-assert bypass & aux send state after CoreAudio hardware reconfiguration
+            self.applyVolumeGain()
+            self.applyEqualizerSettings()
+            self.applyLiveReverbSettings()
 
             if shouldKeepPlaying, self.audioFile != nil {
                 self.seekFrameOffset = AVAudioFramePosition(self.currentTime * self.fileSampleRate)

@@ -139,10 +139,11 @@ final class FolderLibraryManager: ObservableObject {
         }
     }
 
-    // MARK: - Custom Playlists
-    func createPlaylist(name: String, initialTrack: Track? = nil) {
+    // MARK: - Smart Custom Playlists
+    @discardableResult
+    func createPlaylist(name: String, initialTrack: Track? = nil) -> UserPlaylist? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty else { return nil }
         let ids = initialTrack.map { [$0.id] } ?? []
         let created = UserPlaylist(
             id: UUID().uuidString,
@@ -152,6 +153,15 @@ final class FolderLibraryManager: ObservableObject {
         )
         playlists.insert(created, at: 0)
         persistPlaylists()
+        return created
+    }
+
+    func renamePlaylist(_ playlistID: String, newName: String) {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let idx = playlists.firstIndex(where: { $0.id == playlistID }) else { return }
+        playlists[idx].name = trimmed
+        persistPlaylists()
     }
 
     func deletePlaylist(_ playlist: UserPlaylist) {
@@ -159,6 +169,12 @@ final class FolderLibraryManager: ObservableObject {
         persistPlaylists()
     }
 
+    func deletePlaylist(id playlistID: String) {
+        playlists.removeAll { $0.id == playlistID }
+        persistPlaylists()
+    }
+
+    @discardableResult
     func addTrack(_ track: Track, to playlistID: String) -> Bool {
         guard let idx = playlists.firstIndex(where: { $0.id == playlistID }) else { return false }
         if !playlists[idx].trackIDs.contains(track.id) {
@@ -169,9 +185,74 @@ final class FolderLibraryManager: ObservableObject {
         return false
     }
 
+    @discardableResult
+    func addTracks(_ tracks: [Track], to playlistID: String) -> Int {
+        guard let idx = playlists.firstIndex(where: { $0.id == playlistID }) else { return 0 }
+        var added = 0
+        for track in tracks {
+            if !playlists[idx].trackIDs.contains(track.id) {
+                playlists[idx].trackIDs.append(track.id)
+                added += 1
+            }
+        }
+        if added > 0 {
+            persistPlaylists()
+        }
+        return added
+    }
+
     func removeTrack(_ track: Track, from playlistID: String) {
         guard let idx = playlists.firstIndex(where: { $0.id == playlistID }) else { return }
         playlists[idx].trackIDs.removeAll { $0 == track.id }
+        persistPlaylists()
+    }
+
+    func moveTrackToTop(_ trackID: String, in playlistID: String) {
+        guard let pIdx = playlists.firstIndex(where: { $0.id == playlistID }),
+              let tIdx = playlists[pIdx].trackIDs.firstIndex(of: trackID),
+              tIdx > 0 else { return }
+        let id = playlists[pIdx].trackIDs.remove(at: tIdx)
+        playlists[pIdx].trackIDs.insert(id, at: 0)
+        persistPlaylists()
+    }
+
+    func moveTrackToBottom(_ trackID: String, in playlistID: String) {
+        guard let pIdx = playlists.firstIndex(where: { $0.id == playlistID }),
+              let tIdx = playlists[pIdx].trackIDs.firstIndex(of: trackID),
+              tIdx < playlists[pIdx].trackIDs.count - 1 else { return }
+        let id = playlists[pIdx].trackIDs.remove(at: tIdx)
+        playlists[pIdx].trackIDs.append(id)
+        persistPlaylists()
+    }
+
+    func moveTrack(_ trackID: String, offset: Int, in playlistID: String) {
+        guard let pIdx = playlists.firstIndex(where: { $0.id == playlistID }),
+              let tIdx = playlists[pIdx].trackIDs.firstIndex(of: trackID) else { return }
+        let target = max(0, min(playlists[pIdx].trackIDs.count - 1, tIdx + offset))
+        guard target != tIdx else { return }
+        let id = playlists[pIdx].trackIDs.remove(at: tIdx)
+        playlists[pIdx].trackIDs.insert(id, at: target)
+        persistPlaylists()
+    }
+
+    func reorderPlaylistTracks(in playlistID: String, from source: IndexSet, to destination: Int) {
+        guard let pIdx = playlists.firstIndex(where: { $0.id == playlistID }) else { return }
+        var ids = playlists[pIdx].trackIDs
+        let moving = source.sorted().map { ids[$0] }
+        for index in source.sorted(by: >) {
+            ids.remove(at: index)
+        }
+        let adjustedDest = destination - source.filter { $0 < destination }.count
+        let safeDest = max(0, min(ids.count, adjustedDest))
+        ids.insert(contentsOf: moving, at: safeDest)
+        playlists[pIdx].trackIDs = ids
+        persistPlaylists()
+    }
+
+    func shufflePlaylistOrder(in playlistID: String) {
+        guard let pIdx = playlists.firstIndex(where: { $0.id == playlistID }),
+              playlists[pIdx].trackIDs.count > 1 else { return }
+        playlists[pIdx].trackIDs.shuffle()
         persistPlaylists()
     }
 

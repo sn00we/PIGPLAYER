@@ -213,6 +213,15 @@ html, body {
 .new-pl-row { display: flex; gap: 8px; }
 .new-pl-row input { flex: 1; }
 .pl-section-tag { font-size: 10.5px; font-weight: 800; letter-spacing: 0.7px; text-transform: uppercase; color: var(--dim); padding: 4px 2px 0; }
+.pl-action-deck { display: grid; grid-template-columns: 1fr 1fr 1.2fr; gap: 6px; margin-bottom: 6px; }
+.pl-act-btn { height: 36px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-surface); color: #fff; font-family: inherit; font-size: 11.5px; font-weight: 800; cursor: pointer; }
+.pl-act-btn.primary { background: linear-gradient(135deg, var(--fire), var(--amber)); color: #000; border-color: transparent; }
+.pl-act-btn.accent { background: rgba(var(--fire-rgb), 0.16); border-color: rgba(var(--fire-rgb), 0.48); color: var(--amber); }
+.pl-toggle-pill { border-radius: 999px; border: 1px solid rgba(var(--fire-rgb), 0.5); background: var(--bg-surface); color: var(--amber); font-family: inherit; font-size: 11px; font-weight: 900; padding: 5px 10px; cursor: pointer; flex-shrink: 0; }
+.pl-toggle-pill.added { background: linear-gradient(135deg, var(--fire), var(--amber)); color: #000; border-color: transparent; }
+.pl-order-btns { display: flex; align-items: center; gap: 2px; }
+.pl-order-btn { border: none; background: rgba(255, 255, 255, 0.06); color: var(--muted); border-radius: 6px; width: 24px; height: 24px; font-size: 12px; font-weight: 900; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+.pl-order-btn:hover { background: rgba(var(--fire-rgb), 0.25); color: #fff; }
 
 .fav-heart-btn {
   position: absolute;

@@ -116,7 +116,7 @@ struct MainPlayerView: View {
         .sheet(isPresented: $showAddToPlaylistSheet) {
             if let track = audio.currentTrack {
                 AddToPlaylistSheet(track: track)
-                    .presentationDetents([.medium])
+                    .presentationDetents([.large])
                     .presentationDragIndicator(.visible)
             }
         }

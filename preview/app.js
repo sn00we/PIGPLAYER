@@ -302,13 +302,10 @@
     bassFilter.connect(loudLowFilter);
     loudLowFilter.connect(loudHighFilter);
 
-    // Parallel Dry + Wet Reverb into master fader
+    // Dry path always connected; Wet reverb branch is ONLY connected when Live Reverb != 'off'
     loudHighFilter.connect(reverbDryGain);
     reverbDryGain.connect(faderGain);
-
-    loudHighFilter.connect(reverbConvolver);
-    reverbConvolver.connect(reverbWetGain);
-    reverbWetGain.connect(faderGain);
+    reverbConnected = false;
 
     faderGain.connect(limiter);
     limiter.connect(audioCtx.destination);
@@ -342,14 +339,29 @@
   }
 
   let lastReverbIRMode = null;
+  let reverbConnected = false;
 
   function applyReverbToAudio() {
     if (!audioCtx || !reverbDryGain || !reverbWetGain) return;
     const now = audioCtx.currentTime;
     if (reverbMode === 'off') {
-      reverbDryGain.gain.setTargetAtTime(1.0, now, 0.02);
-      reverbWetGain.gain.setTargetAtTime(0.0, now, 0.02);
+      reverbDryGain.gain.cancelScheduledValues(now);
+      reverbWetGain.gain.cancelScheduledValues(now);
+      reverbDryGain.gain.setValueAtTime(1.0, now);
+      reverbWetGain.gain.setValueAtTime(0.0, now);
+      if (reverbConnected) {
+        try { loudHighFilter.disconnect(reverbConvolver); } catch (_) {}
+        try { reverbConvolver.disconnect(); } catch (_) {}
+        try { reverbWetGain.disconnect(); } catch (_) {}
+        reverbConnected = false;
+      }
       return;
+    }
+    if (!reverbConnected) {
+      loudHighFilter.connect(reverbConvolver);
+      reverbConvolver.connect(reverbWetGain);
+      reverbWetGain.connect(faderGain);
+      reverbConnected = true;
     }
     if (lastReverbIRMode !== reverbMode) {
       const spec = reverbMode === 'stage'
@@ -394,8 +406,8 @@
     if (!audioCtx || eqFilters.length !== 10) return;
     eqFilters.forEach((f, idx) => f.gain.setTargetAtTime(eqEnabled ? bandGains[idx] : 0, audioCtx.currentTime, 0.02));
     if (bassFilter) bassFilter.gain.setTargetAtTime(eqEnabled ? bassBoostDB : 0, audioCtx.currentTime, 0.02);
-    if (loudLowFilter) loudLowFilter.gain.setTargetAtTime(loudnessEnabled ? 5.5 : 0, audioCtx.currentTime, 0.02);
-    if (loudHighFilter) loudHighFilter.gain.setTargetAtTime(loudnessEnabled ? 4.5 : 0, audioCtx.currentTime, 0.02);
+    if (loudLowFilter) loudLowFilter.gain.setTargetAtTime(loudnessEnabled ? 4.0 : 0, audioCtx.currentTime, 0.02);
+    if (loudHighFilter) loudHighFilter.gain.setTargetAtTime(loudnessEnabled ? 3.0 : 0, audioCtx.currentTime, 0.02);
     if (limiter) limiter.ratio.value = antiClip ? 14 : 1;
   }
 
@@ -825,6 +837,16 @@
     return (pl.trackIDs || []).map((id) => allTracks.get(id)).filter(Boolean);
   }
 
+  function openPlaylistView(playlistId) {
+    const pl = userPlaylists.find((x) => x.id === playlistId);
+    if (!pl) return;
+    playlistSheetOverlay.hidden = true;
+    activeFolderView = { name: pl.name, tracks: resolvePlaylistTracks(pl), playlistId: pl.id };
+    musicSearch.value = '';
+    switchTab('folders');
+    renderMusicSheet();
+  }
+
   function openAddToPlaylist(track) {
     if (!track) return;
     pendingTrackForPlaylist = track;
@@ -836,26 +858,34 @@
     } else {
       userPlaylists.forEach((pl) => {
         const already = pl.trackIDs.includes(track.id);
-        const btn = document.createElement('button');
-        btn.className = 'list-item';
-        btn.innerHTML = `
+        const row = document.createElement('div');
+        row.className = 'list-item';
+        row.innerHTML = `
           <div class="list-badge">♫</div>
           <div class="list-text">
             <div class="list-title">${pl.name}</div>
-            <div class="list-sub">${pl.trackIDs.length} música(s)</div>
+            <div class="list-sub">${pl.trackIDs.length} música(s) • Clique para abrir</div>
           </div>
-          <span style="color:${already ? '#2ee67a' : 'var(--amber)'};font-weight:900;">${already ? '✓' : '+'}</span>
+          <button class="pl-toggle-pill${already ? ' added' : ''}" data-toggle-pl type="button">${already ? '✓ Adicionada' : '+ Add'}</button>
         `;
-        btn.addEventListener('click', () => {
-          if (!pl.trackIDs.includes(track.id)) {
-            pl.trackIDs.push(track.id);
+        row.addEventListener('click', (e) => {
+          if (e.target.closest('[data-toggle-pl]')) {
+            if (pl.trackIDs.includes(track.id)) {
+              pl.trackIDs = pl.trackIDs.filter((id) => id !== track.id);
+              showToast(`Removida de "${pl.name}"`);
+            } else {
+              pl.trackIDs.push(track.id);
+              showToast(`Adicionada em "${pl.name}"`);
+            }
             persistPlaylists();
-            showToast(`Adicionada em "${pl.name}"`);
+            openAddToPlaylist(track);
+            if (activeTab === 'folders') renderMusicSheet();
+            return;
           }
-          playlistSheetOverlay.hidden = true;
-          if (activeTab === 'folders') renderMusicSheet();
+          // Clicking the playlist itself OPENS it to view/reorder/add more songs!
+          openPlaylistView(pl.id);
         });
-        playlistPickerList.appendChild(btn);
+        playlistPickerList.appendChild(row);
       });
     }
     playlistSheetOverlay.hidden = false;
@@ -870,9 +900,110 @@
     const pl = { id: String(Date.now()), name, trackIDs: pendingTrackForPlaylist ? [pendingTrackForPlaylist.id] : [] };
     userPlaylists.unshift(pl);
     persistPlaylists();
-    playlistSheetOverlay.hidden = true;
     showToast(`Playlist "${name}" criada!`);
+    if (pendingTrackForPlaylist) openAddToPlaylist(pendingTrackForPlaylist);
     if (activeTab === 'folders') renderMusicSheet();
+  });
+
+  // Smart Folder Multi-Select Picker for adding songs into a Playlist
+  const plFolderPickerOverlay = document.getElementById('plFolderPickerOverlay');
+  const plFolderPickerTitle = document.getElementById('plFolderPickerTitle');
+  const plFolderPickerList = document.getElementById('plFolderPickerList');
+  const plPickerSearch = document.getElementById('plPickerSearch');
+  const btnPickerBack = document.getElementById('btnPickerBack');
+  const btnConfirmPickerAdd = document.getElementById('btnConfirmPickerAdd');
+  let pickerTargetPlaylistId = null;
+  let pickerCurrentFolder = null;
+  const pickerSelectedIds = new Set();
+
+  function openPlaylistFolderPicker(playlistId) {
+    pickerTargetPlaylistId = playlistId;
+    pickerCurrentFolder = null;
+    pickerSelectedIds.clear();
+    plPickerSearch.value = '';
+    renderPlaylistFolderPicker();
+    plFolderPickerOverlay.hidden = false;
+  }
+
+  function renderPlaylistFolderPicker() {
+    const pl = userPlaylists.find((x) => x.id === pickerTargetPlaylistId);
+    const existing = new Set(pl ? pl.trackIDs : []);
+    const q = (plPickerSearch.value || '').trim().toLowerCase();
+    plFolderPickerList.innerHTML = '';
+
+    btnConfirmPickerAdd.hidden = pickerSelectedIds.size === 0;
+    btnConfirmPickerAdd.textContent = `Adicionar ${pickerSelectedIds.size} música(s)`;
+
+    if (!pickerCurrentFolder) {
+      plFolderPickerTitle.textContent = 'Escolher Pasta';
+      btnPickerBack.hidden = true;
+      folders.filter((f) => !q || f.name.toLowerCase().includes(q) || f.tracks.some((t) => t.title.toLowerCase().includes(q)))
+        .forEach((folder) => {
+          const pickedInFolder = folder.tracks.filter((t) => pickerSelectedIds.has(t.id)).length;
+          const btn = document.createElement('button');
+          btn.className = 'list-item';
+          btn.innerHTML = `
+            <div class="list-badge">📁</div>
+            <div class="list-text"><div class="list-title">${folder.name}</div><div class="list-sub">${folder.tracks.length} música(s)</div></div>
+            ${pickedInFolder > 0 ? `<span class="pl-toggle-pill added">+${pickedInFolder}</span>` : '<span style="color:var(--dim);font-size:18px;">›</span>'}
+          `;
+          btn.addEventListener('click', () => { pickerCurrentFolder = folder; plPickerSearch.value = ''; renderPlaylistFolderPicker(); });
+          plFolderPickerList.appendChild(btn);
+        });
+    } else {
+      plFolderPickerTitle.textContent = pickerCurrentFolder.name;
+      btnPickerBack.hidden = false;
+      const visible = pickerCurrentFolder.tracks.filter((t) => !q || t.title.toLowerCase().includes(q));
+      const selectable = visible.filter((t) => !existing.has(t.id));
+      if (selectable.length) {
+        const allPicked = selectable.every((t) => pickerSelectedIds.has(t.id));
+        const selAll = document.createElement('button');
+        selAll.className = 'list-item playing';
+        selAll.innerHTML = `<div class="list-badge">${allPicked ? '✓' : '◎'}</div><div class="list-text"><div class="list-title" style="color:var(--amber);">${allPicked ? 'Desmarcar todas desta pasta' : `Selecionar todas (${selectable.length})`}</div></div>`;
+        selAll.addEventListener('click', () => {
+          selectable.forEach((t) => { if (allPicked) pickerSelectedIds.delete(t.id); else pickerSelectedIds.add(t.id); });
+          renderPlaylistFolderPicker();
+        });
+        plFolderPickerList.appendChild(selAll);
+      }
+
+      visible.forEach((track) => {
+        const already = existing.has(track.id);
+        const picked = pickerSelectedIds.has(track.id);
+        const btn = document.createElement('button');
+        btn.className = `list-item${picked ? ' playing' : ''}`;
+        btn.innerHTML = `
+          <div class="list-badge" style="color:${already ? '#2ee67a' : (picked ? '#000' : 'var(--dim)')};background:${picked ? 'linear-gradient(135deg,var(--fire),var(--amber))' : ''};">${already ? '✓' : (picked ? '✓' : '○')}</div>
+          <div class="list-text"><div class="list-title">${track.title}</div><div class="list-sub">${already ? 'Já está na playlist' : pickerCurrentFolder.name}</div></div>
+        `;
+        btn.addEventListener('click', () => {
+          if (already) return;
+          if (picked) pickerSelectedIds.delete(track.id); else pickerSelectedIds.add(track.id);
+          renderPlaylistFolderPicker();
+        });
+        plFolderPickerList.appendChild(btn);
+      });
+    }
+  }
+
+  btnPickerBack.addEventListener('click', () => { pickerCurrentFolder = null; plPickerSearch.value = ''; renderPlaylistFolderPicker(); });
+  plPickerSearch.addEventListener('input', renderPlaylistFolderPicker);
+  document.getElementById('btnCloseFolderPicker').addEventListener('click', () => { plFolderPickerOverlay.hidden = true; });
+  plFolderPickerOverlay.addEventListener('click', (e) => { if (e.target === plFolderPickerOverlay) plFolderPickerOverlay.hidden = true; });
+  btnConfirmPickerAdd.addEventListener('click', () => {
+    const pl = userPlaylists.find((x) => x.id === pickerTargetPlaylistId);
+    if (!pl) return;
+    let added = 0;
+    pickerSelectedIds.forEach((id) => {
+      if (!pl.trackIDs.includes(id)) { pl.trackIDs.push(id); added++; }
+    });
+    persistPlaylists();
+    plFolderPickerOverlay.hidden = true;
+    showToast(`+${added} música(s) adicionada(s) em "${pl.name}"`);
+    if (activeFolderView && activeFolderView.playlistId === pl.id) {
+      activeFolderView.tracks = resolvePlaylistTracks(pl);
+      renderMusicSheet();
+    }
   });
 
   document.getElementById('btnOpenQueue').addEventListener('click', () => { renderQueueSheet(); queueOverlay.hidden = false; });
@@ -1141,7 +1272,41 @@
       btnFolderBack.hidden = false;
       btnSortFolders.hidden = true;
 
-      activeFolderView.tracks.filter((t) => !q || t.title.toLowerCase().includes(q)).forEach((track, idx) => {
+      // Smart Playlist Action Deck (Play, Shuffle, + Adicionar por Pasta)
+      if (activeFolderView.playlistId) {
+        const plObj = userPlaylists.find((x) => x.id === activeFolderView.playlistId);
+        if (plObj) activeFolderView.tracks = resolvePlaylistTracks(plObj);
+
+        const deck = document.createElement('div');
+        deck.className = 'pl-action-deck';
+        deck.innerHTML = `
+          <button class="pl-act-btn primary" data-pl-play type="button">▶ Tocar</button>
+          <button class="pl-act-btn" data-pl-shuffle type="button">🔀 Aleatório</button>
+          <button class="pl-act-btn accent" data-pl-add-folder type="button">📁+ Pastas</button>
+        `;
+        deck.querySelector('[data-pl-play]').addEventListener('click', () => {
+          if (activeFolderView.tracks.length) { playTrack(activeFolderView.tracks[0], activeFolderView.tracks); switchTab('player'); }
+        });
+        deck.querySelector('[data-pl-shuffle]').addEventListener('click', () => {
+          if (activeFolderView.tracks.length) {
+            const sh = [...activeFolderView.tracks].sort(() => Math.random() - 0.5);
+            playTrack(sh[0], sh);
+            switchTab('player');
+          }
+        });
+        deck.querySelector('[data-pl-add-folder]').addEventListener('click', () => openPlaylistFolderPicker(activeFolderView.playlistId));
+        musicListContainer.appendChild(deck);
+      }
+
+      const filteredTracks = activeFolderView.tracks.filter((t) => !q || t.title.toLowerCase().includes(q));
+      if (!filteredTracks.length && activeFolderView.playlistId) {
+        const empty = document.createElement('div');
+        empty.style.cssText = 'text-align:center;color:var(--muted);font-size:12.5px;padding:26px 14px;';
+        empty.textContent = 'Playlist vazia. Clique em "📁+ Pastas" acima para escolher músicas das suas pastas!';
+        musicListContainer.appendChild(empty);
+      }
+
+      filteredTracks.forEach((track, idx) => {
         const current = queue[currentIndex];
         const isCurrent = current && current.id === track.id;
         const isFav = favoriteIDs.has(track.id);
@@ -1151,25 +1316,44 @@
           <div class="list-badge">${String(idx + 1).padStart(2, '0')}</div>
           <div class="list-text"><div class="list-title">${track.title}</div><div class="list-sub">${track.folderName}</div></div>
           ${activeFolderView.playlistId
-            ? '<button class="track-mini-action" data-rm-pl title="Remover da Playlist">✕</button>'
-            : '<button class="track-mini-action" data-add-pl title="Adicionar à Playlist">＋</button>'}
-          <button class="track-mini-action" data-next title="Tocar a Seguir">⤵</button>
-          <button class="track-mini-action${isFav ? ' fav-on' : ''}" data-fav title="Favoritar">${isFav ? '♥' : '♡'}</button>
+            ? `<div class="pl-order-btns">
+                 <button class="pl-order-btn" data-move-top title="Mover para 1º lugar">⤒</button>
+                 <button class="pl-order-btn" data-move-up title="Subir">↑</button>
+                 <button class="pl-order-btn" data-move-down title="Descer">↓</button>
+                 <button class="pl-order-btn" data-move-bot title="Mover para último lugar">⤓</button>
+                 <button class="pl-order-btn" data-rm-pl title="Remover da Playlist">✕</button>
+               </div>`
+            : `<button class="track-mini-action" data-add-pl title="Adicionar à Playlist">＋</button>
+               <button class="track-mini-action" data-next title="Tocar a Seguir">⤵</button>
+               <button class="track-mini-action${isFav ? ' fav-on' : ''}" data-fav title="Favoritar">${isFav ? '♥' : '♡'}</button>`}
         `;
         row.addEventListener('click', (e) => {
-          if (e.target.closest('[data-add-pl]')) {
-            openAddToPlaylist(track);
-            return;
-          }
-          if (e.target.closest('[data-rm-pl]')) {
+          if (e.target.closest('[data-add-pl]')) { openAddToPlaylist(track); return; }
+          if (activeFolderView.playlistId) {
             const pl = userPlaylists.find((x) => x.id === activeFolderView.playlistId);
             if (pl) {
-              pl.trackIDs = pl.trackIDs.filter((id) => id !== track.id);
-              persistPlaylists();
-              activeFolderView.tracks = resolvePlaylistTracks(pl);
-              renderMusicSheet();
+              const i = pl.trackIDs.indexOf(track.id);
+              if (e.target.closest('[data-move-top]') && i > 0) {
+                pl.trackIDs.splice(i, 1); pl.trackIDs.unshift(track.id);
+                persistPlaylists(); renderMusicSheet(); showToast('Movida para 1º lugar!'); return;
+              }
+              if (e.target.closest('[data-move-bot]') && i >= 0 && i < pl.trackIDs.length - 1) {
+                pl.trackIDs.splice(i, 1); pl.trackIDs.push(track.id);
+                persistPlaylists(); renderMusicSheet(); showToast('Movida para último lugar!'); return;
+              }
+              if (e.target.closest('[data-move-up]') && i > 0) {
+                [pl.trackIDs[i - 1], pl.trackIDs[i]] = [pl.trackIDs[i], pl.trackIDs[i - 1]];
+                persistPlaylists(); renderMusicSheet(); return;
+              }
+              if (e.target.closest('[data-move-down]') && i >= 0 && i < pl.trackIDs.length - 1) {
+                [pl.trackIDs[i + 1], pl.trackIDs[i]] = [pl.trackIDs[i], pl.trackIDs[i + 1]];
+                persistPlaylists(); renderMusicSheet(); return;
+              }
+              if (e.target.closest('[data-rm-pl]')) {
+                pl.trackIDs = pl.trackIDs.filter((id) => id !== track.id);
+                persistPlaylists(); renderMusicSheet(); return;
+              }
             }
-            return;
           }
           if (e.target.closest('[data-next]')) {
             const pos = Math.min(queue.length, currentIndex + 1);
