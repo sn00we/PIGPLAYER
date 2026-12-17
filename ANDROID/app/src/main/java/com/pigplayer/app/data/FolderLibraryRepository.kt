@@ -142,7 +142,7 @@ class FolderLibraryRepository(private val context: Context) {
                 .filter { it.value.isNotEmpty() }
                 .map { (folderKey, trackList) ->
                     val sortedTracks = trackList.sortedWith(
-                        compareBy<Track>(String.CASE_INSENSITIVE_ORDER) { it.title }
+                        compareBy(String.CASE_INSENSITIVE_ORDER) { it.title }
                     )
                     val first = sortedTracks.first()
                     val latestMod = sortedTracks.maxOfOrNull { it.modifiedAtMs } ?: 0L
