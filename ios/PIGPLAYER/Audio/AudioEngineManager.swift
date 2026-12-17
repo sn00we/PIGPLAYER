@@ -807,6 +807,7 @@ final class AudioEngineManager: ObservableObject {
 
     func togglePlayPause() {
         if isPlaying {
+            wasPlayingBeforeInterruption = false
             pause()
         } else {
             resumeOrStart()
@@ -1122,8 +1123,12 @@ final class AudioEngineManager: ObservableObject {
         do {
             try AVAudioSession.sharedInstance().setActive(true)
             if !engine.isRunning {
+                installVUMeterTap()
                 engine.prepare()
                 try engine.start()
+                applyVolumeGain()
+                applyEqualizerSettings()
+                applyLiveReverbSettings()
             }
         } catch {
             lastError = "Erro ao iniciar áudio: \(error.localizedDescription)"
@@ -1249,6 +1254,13 @@ final class AudioEngineManager: ObservableObject {
     @objc private func handleEngineConfigurationChange(_ notification: Notification) {
         DispatchQueue.main.async {
             let shouldKeepPlaying = self.isPlaying || self.wasPlayingBeforeInterruption
+            // Never activate AVAudioSession or start AVAudioEngine while paused in background
+            // (e.g. when sending a WhatsApp voice message without having pressed Play).
+            guard shouldKeepPlaying else {
+                self.isPausedWithScheduledBuffer = false
+                return
+            }
+
             self.configureAudioSession()
             self.installVUMeterTap()
 
@@ -1262,7 +1274,7 @@ final class AudioEngineManager: ObservableObject {
             self.applyEqualizerSettings()
             self.applyLiveReverbSettings()
 
-            if shouldKeepPlaying, self.audioFile != nil {
+            if self.audioFile != nil {
                 self.seekFrameOffset = AVAudioFramePosition(self.currentTime * self.fileSampleRate)
                 self.isPausedWithScheduledBuffer = false
                 self.scheduleFromCurrentOffset(autoplay: true)
@@ -1286,20 +1298,29 @@ final class AudioEngineManager: ObservableObject {
                     self.pause()
                 }
             case .ended:
+                let wasPlaying = self.wasPlayingBeforeInterruption
+                self.wasPlayingBeforeInterruption = false
+
+                // NEVER auto-start music if PIGPLAYER was paused or never started before the interruption!
+                guard wasPlaying else { return }
+
                 let shouldResumeFlag: Bool
                 if let optionsRaw = info[AVAudioSessionInterruptionOptionKey] as? UInt {
                     shouldResumeFlag = AVAudioSession.InterruptionOptions(rawValue: optionsRaw).contains(.shouldResume)
                 } else {
                     shouldResumeFlag = false
                 }
-                // Resume automatically if playback was active (even when Camera omits .shouldResume)
-                if shouldResumeFlag || self.wasPlayingBeforeInterruption {
-                    self.wasPlayingBeforeInterruption = false
+
+                if shouldResumeFlag {
                     self.configureAudioSession()
+                    self.installVUMeterTap()
                     if !self.engine.isRunning {
                         self.engine.prepare()
                         try? self.engine.start()
                     }
+                    self.applyVolumeGain()
+                    self.applyEqualizerSettings()
+                    self.applyLiveReverbSettings()
                     self.resumeOrStart()
                 }
             @unknown default:
