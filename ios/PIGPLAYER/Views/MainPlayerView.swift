@@ -46,15 +46,13 @@ struct MainPlayerView: View {
             )
             .ignoresSafeArea()
 
-            // Subtle Reactive Fire-Orange Ambient Glow behind Hero
-            let pulse = Double((audio.leftLevel + audio.rightLevel) * 0.5)
+            // Subtle Fire-Orange Ambient Glow behind Hero (static GPU layer — zero per-frame blur lag)
             Circle()
-                .fill(PigTheme.fireOrange.opacity(selectedTab == .player ? (0.09 + pulse * 0.10) : 0.05))
+                .fill(PigTheme.fireOrange.opacity(selectedTab == .player ? 0.13 : 0.05))
                 .frame(width: 340, height: 340)
                 .blur(radius: 95)
                 .offset(y: -220)
                 .allowsHitTesting(false)
-                .animation(.linear(duration: 0.08), value: pulse)
 
             VStack(spacing: 0) {
                 // Active Tab Screen
@@ -197,12 +195,9 @@ struct MainPlayerView: View {
             // Hero Artwork + Track Identity Card
             heroArtworkCard
 
-            // Horizontal Sports-Car Stereo L/R VU Meter with Peak Hold & Custom/Rainbow Modes
-            VUMeterView(
-                leftLevel: audio.leftLevel,
-                rightLevel: audio.rightLevel,
-                leftPeak: audio.leftPeak,
-                rightPeak: audio.rightPeak,
+            // Horizontal Sports-Car Stereo L/R VU Meter (isolated AudioMeterStore observer + GPU Canvas)
+            LiveVUMeterContainer(
+                meterStore: audio.meterStore,
                 style: audio.vuMeterStyle,
                 customLow: audio.vuCustomLowColor,
                 customMid: audio.vuCustomMidColor,
@@ -551,141 +546,21 @@ struct MainPlayerView: View {
     }
 
     private var liveSpectrumVisualizer: some View {
-        VStack(spacing: 8) {
-            Group {
-                if audio.spectrumColorStyle == .rainbowFlow {
-                    TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
-                        let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3.0) / 3.0
-                        spectrumBarsRow(phase: phase)
-                    }
-                } else {
-                    spectrumBarsRow(phase: 0)
-                }
-            }
-            .frame(height: 132, alignment: .bottom)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 10)
-            .background(
-                RoundedRectangle(cornerRadius: 18)
-                    .fill(Color.black.opacity(0.42))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 18)
-                            .stroke(PigTheme.fireOrange.opacity(0.28), lineWidth: 1)
-                    )
-            )
-
-            HStack {
-                Text("GRAVE")
-                Spacer()
-                Text("MÉDIO")
-                Spacer()
-                Text("AGUDO")
-            }
-            .font(.system(size: 8.5, weight: .black, design: .monospaced))
-            .foregroundColor(PigTheme.textMuted)
-            .padding(.horizontal, 8)
-        }
+        LiveSpectrumVisualizerView(
+            meterStore: audio.meterStore,
+            style: audio.spectrumColorStyle,
+            customLow: audio.fftCustomLowColor,
+            customMid: audio.fftCustomMidColor,
+            customHigh: audio.fftCustomHighColor
+        )
     }
 
-    private func spectrumBarsRow(phase: Double) -> some View {
-        let count = max(1, audio.spectrumBands.count)
-        return HStack(alignment: .bottom, spacing: 4) {
-            ForEach(0..<count, id: \.self) { idx in
-                let val = CGFloat(max(0.05, min(1.0, audio.spectrumBands[idx])))
-                let ratio = Double(idx) / Double(max(1, count - 1))
-                let barColor = spectrumBarColor(ratio: ratio, level: Double(val), phase: phase)
-
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(barColor)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 12 + val * 116)
-                    .shadow(color: barColor.opacity(Double(val) * 0.7), radius: 5)
-                    .animation(.linear(duration: 0.06), value: val)
-            }
-        }
-    }
-
-    private func spectrumBarColor(ratio: Double, level: Double, phase: Double) -> Color {
-        switch audio.spectrumColorStyle {
-        case .fireAmber:
-            return Color.interpolate(from: PigTheme.fireOrange, to: PigTheme.amberGlow, t: level)
-        case .sportSpectrum:
-            if level > 0.85 { return PigTheme.clipRed }
-            return Color.interpolate(from: PigTheme.fireOrange, to: PigTheme.warmGold, t: ratio)
-        case .studioClassic:
-            if level > 0.82 { return PigTheme.clipRed }
-            if level > 0.55 { return Color(red: 1.0, green: 0.84, blue: 0.08) }
-            return Color(red: 0.10, green: 0.90, blue: 0.36)
-        case .rainbowStatic:
-            let hue = (0.68 - ratio * 0.68 + 1.0).truncatingRemainder(dividingBy: 1.0)
-            return Color(hue: hue, saturation: 0.95, brightness: 1.0)
-        case .rainbowFlow:
-            let hue = (ratio * 0.85 - phase + 1.0).truncatingRemainder(dividingBy: 1.0)
-            return Color(hue: hue, saturation: 0.95, brightness: 1.0)
-        case .customColors:
-            if ratio < 0.5 {
-                return Color.interpolate(from: audio.fftCustomLowColor, to: audio.fftCustomMidColor, t: ratio * 2.0)
-            } else {
-                return Color.interpolate(from: audio.fftCustomMidColor, to: audio.fftCustomHighColor, t: (ratio - 0.5) * 2.0)
-            }
-        }
-    }
-
-    @ViewBuilder
     private var artworkEmblem: some View {
-        let energy = CGFloat((audio.leftLevel + audio.rightLevel) * 0.5)
-
-        if let data = audio.currentTrack?.artworkData, let uiImage = UIImage(data: data) {
-            Image(uiImage: uiImage)
-                .resizable()
-                .aspectRatio(1, contentMode: .fill)
-                .frame(width: 158, height: 158)
-                .clipShape(RoundedRectangle(cornerRadius: 26))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 26)
-                        .stroke(PigTheme.fireGradient, lineWidth: 2)
-                )
-                .shadow(color: PigTheme.fireOrange.opacity(0.30 + Double(energy) * 0.25), radius: 18, y: 6)
-        } else {
-            ZStack {
-                // Outer Carbon Acoustic Ring
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [
-                                Color(red: 0.16, green: 0.15, blue: 0.18),
-                                Color(red: 0.06, green: 0.06, blue: 0.08)
-                            ],
-                            center: .center,
-                            startRadius: 12,
-                            endRadius: 82
-                        )
-                    )
-                    .frame(width: 154, height: 154)
-                    .overlay(
-                        Circle()
-                            .stroke(PigTheme.fireGradient, lineWidth: 3.5)
-                    )
-                    .shadow(color: PigTheme.fireOrange.opacity(0.28 + Double(energy) * 0.35), radius: 20)
-
-                // Inner Metallic Ring
-                Circle()
-                    .stroke(Color.white.opacity(0.10), lineWidth: 1.5)
-                    .frame(width: 118, height: 118)
-
-                // Live Reactive 5-Bar Equalizer Center Emblem
-                HStack(spacing: 7) {
-                    ForEach(0..<5, id: \.self) { idx in
-                        let base: [CGFloat] = [24, 42, 56, 38, 22]
-                        let boost: CGFloat = audio.isPlaying ? energy * (idx == 2 ? 28 : 20) : 0
-                        Capsule()
-                            .fill(PigTheme.fireVerticalGradient)
-                            .frame(width: 9, height: min(74, base[idx] + boost))
-                            .animation(.easeOut(duration: 0.09), value: boost)
-                    }
-                }
-            }
-        }
+        LiveArtworkEmblemView(
+            meterStore: audio.meterStore,
+            artworkImage: audio.currentArtworkImage,
+            isPlaying: audio.isPlaying
+        )
     }
 
     // MARK: - Progress Scrubber
@@ -879,5 +754,156 @@ struct MainPlayerView: View {
                 )
                 .shadow(color: .black.opacity(0.65), radius: 14, y: 6)
         )
+    }
+}
+
+// MARK: - Isolated High-Frequency Meter Leaf Views (Zero MainPlayerView Re-renders)
+private struct LiveSpectrumVisualizerView: View {
+    @ObservedObject var meterStore: AudioMeterStore
+    let style: VUMeterStyle
+    let customLow: Color
+    let customMid: Color
+    let customHigh: Color
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Group {
+                if style == .rainbowFlow {
+                    TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { context in
+                        let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3.0) / 3.0
+                        spectrumCanvas(phase: phase)
+                    }
+                } else {
+                    spectrumCanvas(phase: 0)
+                }
+            }
+            .frame(height: 132)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 18)
+                    .fill(Color.black.opacity(0.42))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18)
+                            .stroke(PigTheme.fireOrange.opacity(0.28), lineWidth: 1)
+                    )
+            )
+
+            HStack {
+                Text("GRAVE")
+                Spacer()
+                Text("MÉDIO")
+                Spacer()
+                Text("AGUDO")
+            }
+            .font(.system(size: 8.5, weight: .black, design: .monospaced))
+            .foregroundColor(PigTheme.textMuted)
+            .padding(.horizontal, 8)
+        }
+    }
+
+    private func spectrumCanvas(phase: Double) -> some View {
+        let bands = meterStore.snapshot.spectrumBands
+        return Canvas { context, size in
+            let count = max(1, bands.count)
+            let gap: CGFloat = 4
+            let barW = max(2, (size.width - gap * CGFloat(count - 1)) / CGFloat(count))
+
+            for idx in 0..<count {
+                let val = CGFloat(max(0.05, min(1.0, bands[idx])))
+                let ratio = Double(idx) / Double(max(1, count - 1))
+                let barColor = barFillColor(ratio: ratio, level: Double(val), phase: phase)
+                let barH = max(10, val * size.height)
+                let x = CGFloat(idx) * (barW + gap)
+                let rect = CGRect(x: x, y: size.height - barH, width: barW, height: barH)
+                context.fill(Path(roundedRect: rect, cornerRadius: 3), with: .color(barColor))
+            }
+        }
+    }
+
+    private func barFillColor(ratio: Double, level: Double, phase: Double) -> Color {
+        switch style {
+        case .fireAmber:
+            return Color.interpolate(from: PigTheme.fireOrange, to: PigTheme.amberGlow, t: level)
+        case .sportSpectrum:
+            if level > 0.85 { return PigTheme.clipRed }
+            return Color.interpolate(from: PigTheme.fireOrange, to: PigTheme.warmGold, t: ratio)
+        case .studioClassic:
+            if level > 0.82 { return PigTheme.clipRed }
+            if level > 0.55 { return Color(red: 1.0, green: 0.84, blue: 0.08) }
+            return Color(red: 0.10, green: 0.90, blue: 0.36)
+        case .rainbowStatic:
+            let hue = (0.68 - ratio * 0.68 + 1.0).truncatingRemainder(dividingBy: 1.0)
+            return Color(hue: hue, saturation: 0.95, brightness: 1.0)
+        case .rainbowFlow:
+            let hue = (ratio * 0.85 - phase + 1.0).truncatingRemainder(dividingBy: 1.0)
+            return Color(hue: hue, saturation: 0.95, brightness: 1.0)
+        case .customColors:
+            if ratio < 0.5 {
+                return Color.interpolate(from: customLow, to: customMid, t: ratio * 2.0)
+            } else {
+                return Color.interpolate(from: customMid, to: customHigh, t: (ratio - 0.5) * 2.0)
+            }
+        }
+    }
+}
+
+private struct LiveArtworkEmblemView: View {
+    @ObservedObject var meterStore: AudioMeterStore
+    let artworkImage: UIImage?
+    let isPlaying: Bool
+
+    var body: some View {
+        let s = meterStore.snapshot
+        let energy = CGFloat((s.leftLevel + s.rightLevel) * 0.5)
+
+        if let uiImage = artworkImage {
+            Image(uiImage: uiImage)
+                .resizable()
+                .aspectRatio(1, contentMode: .fill)
+                .frame(width: 158, height: 158)
+                .clipShape(RoundedRectangle(cornerRadius: 26))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 26)
+                        .stroke(PigTheme.fireGradient, lineWidth: 2)
+                )
+                .shadow(color: PigTheme.fireOrange.opacity(0.35), radius: 14, y: 5)
+        } else {
+            ZStack {
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [
+                                Color(red: 0.16, green: 0.15, blue: 0.18),
+                                Color(red: 0.06, green: 0.06, blue: 0.08)
+                            ],
+                            center: .center,
+                            startRadius: 12,
+                            endRadius: 82
+                        )
+                    )
+                    .frame(width: 154, height: 154)
+                    .overlay(
+                        Circle()
+                            .stroke(PigTheme.fireGradient, lineWidth: 3.5)
+                    )
+                    .shadow(color: PigTheme.fireOrange.opacity(0.32), radius: 16)
+
+                Circle()
+                    .stroke(Color.white.opacity(0.10), lineWidth: 1.5)
+                    .frame(width: 118, height: 118)
+
+                // Live 5-Bar Equalizer Center Emblem (direct frame update — zero stacked CoreAnimation transactions)
+                HStack(spacing: 7) {
+                    ForEach(0..<5, id: \.self) { idx in
+                        let base: [CGFloat] = [24, 42, 56, 38, 22]
+                        let boost: CGFloat = isPlaying ? energy * (idx == 2 ? 28 : 20) : 0
+                        Capsule()
+                            .fill(PigTheme.fireVerticalGradient)
+                            .frame(width: 9, height: min(74, base[idx] + boost))
+                    }
+                }
+            }
+        }
     }
 }

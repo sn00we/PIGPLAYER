@@ -5,11 +5,35 @@ import Foundation
 import SwiftUI
 import UIKit
 
+/// Single atomic snapshot of live VU + FFT values so visualizer views update at 30fps
+/// WITHOUT causing the rest of MainPlayerView / transport buttons / Library / EQ to re-render.
+struct AudioMeterSnapshot {
+    var leftLevel: Float = 0.0
+    var rightLevel: Float = 0.0
+    var leftPeak: Float = 0.0
+    var rightPeak: Float = 0.0
+    var spectrumBands: [Float] = Array(repeating: 0.0, count: 20)
+
+    static let zero = AudioMeterSnapshot()
+}
+
+final class AudioMeterStore: ObservableObject {
+    @Published var snapshot: AudioMeterSnapshot = .zero
+
+    func reset() {
+        if snapshot.leftLevel > 0 || snapshot.rightLevel > 0 || snapshot.leftPeak > 0 || snapshot.rightPeak > 0 {
+            snapshot = .zero
+        }
+    }
+}
+
 /// Core audio processor for PIGPLAYER: playback, 10-band graphic EQ + bass boost,
 /// dB fader with peak limiter, real-time stereo L/R VU metering, and lock-screen integration.
 final class AudioEngineManager: ObservableObject {
     // MARK: - Playback State
     @Published var currentTrack: Track?
+    /// Cached decoded album artwork (decoded ONCE per track instead of every frame!).
+    @Published var currentArtworkImage: UIImage?
     @Published var queue: [Track] = []
     @Published var currentIndex: Int = 0
     @Published var isPlaying: Bool = false
@@ -20,6 +44,9 @@ final class AudioEngineManager: ObservableObject {
     @Published var lastError: String?
     /// Real audio quality badge for the currently loaded file (e.g. "MP3 • 44.1 kHz" or "FLAC • 48 kHz").
     @Published var currentAudioFormatLabel: String = ""
+
+    /// Dedicated high-frequency meter store isolated from AudioEngineManager's objectWillChange.
+    let meterStore = AudioMeterStore()
 
     // MARK: - Volume & Metering State
     /// Clean master volume from 0% to 100% (mapped smoothly up to 0 dB max — zero overdrive distortion).
@@ -44,14 +71,6 @@ final class AudioEngineManager: ObservableObject {
     @Published var isMuted: Bool = false {
         didSet { applyVolumeGain() }
     }
-
-    /// Normalized stereo output levels (0.0 ... 1.0) and peak-hold levels for the LED VU Meter.
-    @Published var leftLevel: Float = 0.0
-    @Published var rightLevel: Float = 0.0
-    @Published var leftPeak: Float = 0.0
-    @Published var rightPeak: Float = 0.0
-    /// 20-band real-time FFT spectrum (computed only when showSpectrumFFT is enabled in Settings).
-    @Published var spectrumBands: [Float] = Array(repeating: 0.0, count: 20)
 
     // MARK: - Equalizer & Audio Options
     @Published var eqEnabled: Bool = true {
@@ -168,7 +187,9 @@ final class AudioEngineManager: ObservableObject {
         didSet {
             UserDefaults.standard.set(showSpectrumFFT, forKey: StorageKeys.showSpectrumFFT)
             if !showSpectrumFFT {
-                spectrumBands = Array(repeating: 0.0, count: 20)
+                var snap = meterStore.snapshot
+                snap.spectrumBands = Array(repeating: 0.0, count: 20)
+                meterStore.snapshot = snap
             }
         }
     }
@@ -232,6 +253,17 @@ final class AudioEngineManager: ObservableObject {
     private var isPausedWithScheduledBuffer: Bool = false
     private var lastLoadedReverbMode: LiveReverbMode = .off
     private var wasPlayingBeforeInterruption: Bool = false
+    private var connectedPlayerFormat: AVAudioFormat?
+
+    // Thread-safe backpressure & foreground gates so the audio tap can NEVER flood the Main Thread!
+    private let meterLock = NSLock()
+    private var isAppInForeground: Bool = true
+    private var meterDispatchPending: Bool = false
+    private var lastMeterDispatchTime: CFAbsoluteTime = 0
+    private var smoothLeft: Float = 0
+    private var smoothRight: Float = 0
+    private var peakLeft: Float = 0
+    private var peakRight: Float = 0
 
     private weak var libraryManager: FolderLibraryManager?
     private let nowPlaying = NowPlayingController()
@@ -483,43 +515,86 @@ final class AudioEngineManager: ObservableObject {
 
     private func installVUMeterTap() {
         meterMixer.removeTap(onBus: 0)
-        meterMixer.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
+        // Use 2048-frame tap (~23 Hz at 48 kHz) with strict foreground + single-in-flight backpressure gate
+        // so the Main Thread can NEVER accumulate queued meter updates or freeze after long playback!
+        meterMixer.installTap(onBus: 0, bufferSize: 2048, format: nil) { [weak self] buffer, _ in
             guard let self = self else { return }
+
+            let now = CFAbsoluteTimeGetCurrent()
+            self.meterLock.lock()
+            let canDispatch = self.isAppInForeground
+                && !self.meterDispatchPending
+                && (now - self.lastMeterDispatchTime) >= 0.033
+            if canDispatch {
+                self.meterDispatchPending = true
+                self.lastMeterDispatchTime = now
+            }
+            self.meterLock.unlock()
+
+            guard canDispatch else { return }
+
             let frameLength = Int(buffer.frameLength)
-            guard frameLength > 0, let channelData = buffer.floatChannelData else { return }
+            guard frameLength > 0, let channelData = buffer.floatChannelData else {
+                self.meterLock.lock()
+                self.meterDispatchPending = false
+                self.meterLock.unlock()
+                return
+            }
 
             let channels = Int(buffer.format.channelCount)
             let leftRMS = Self.computeRMS(samples: channelData[0], count: frameLength)
-            let rightRMS: Float
-            if channels > 1 {
-                rightRMS = Self.computeRMS(samples: channelData[1], count: frameLength)
-            } else {
-                rightRMS = leftRMS
-            }
+            let rightRMS: Float = channels > 1
+                ? Self.computeRMS(samples: channelData[1], count: frameLength)
+                : leftRMS
 
             let leftNorm = Self.rmsToNormalizedMeter(leftRMS)
             let rightNorm = Self.rmsToNormalizedMeter(rightRMS)
-            let computedSpectrum: [Float]? = self.showSpectrumFFT
-                ? ((self.isPlaying && !self.isMuted)
-                    ? self.fftAnalyzer.process(samples: channelData[0], frameCount: frameLength)
-                    : self.fftAnalyzer.reset())
+            let computeFFT = self.showSpectrumFFT
+            let computedSpectrum: [Float]? = computeFFT
+                ? self.fftAnalyzer.process(samples: channelData[0], frameCount: frameLength)
                 : nil
 
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                defer {
+                    self.meterLock.lock()
+                    self.meterDispatchPending = false
+                    self.meterLock.unlock()
+                }
+
                 if !self.isPlaying || self.isMuted {
-                    self.leftLevel = max(0, self.leftLevel * 0.72)
-                    self.rightLevel = max(0, self.rightLevel * 0.72)
-                    self.leftPeak = max(0, self.leftPeak * 0.85)
-                    self.rightPeak = max(0, self.rightPeak * 0.85)
-                } else {
-                    self.leftLevel = Self.smoothLevel(current: self.leftLevel, target: leftNorm)
-                    self.rightLevel = Self.smoothLevel(current: self.rightLevel, target: rightNorm)
-                    self.updatePeakHold(level: self.leftLevel, peak: &self.leftPeak, holdTicks: &self.leftPeakHoldTicks)
-                    self.updatePeakHold(level: self.rightLevel, peak: &self.rightPeak, holdTicks: &self.rightPeakHoldTicks)
+                    if self.smoothLeft > 0.004 || self.smoothRight > 0.004 || self.peakLeft > 0.004 || self.peakRight > 0.004 {
+                        self.smoothLeft *= 0.65
+                        self.smoothRight *= 0.65
+                        self.peakLeft *= 0.78
+                        self.peakRight *= 0.78
+                        self.meterStore.snapshot = AudioMeterSnapshot(
+                            leftLevel: self.smoothLeft,
+                            rightLevel: self.smoothRight,
+                            leftPeak: self.peakLeft,
+                            rightPeak: self.peakRight,
+                            spectrumBands: Array(repeating: 0.0, count: 20)
+                        )
+                    } else {
+                        self.smoothLeft = 0; self.smoothRight = 0
+                        self.peakLeft = 0; self.peakRight = 0
+                        self.meterStore.reset()
+                    }
+                    return
                 }
-                if let bands = computedSpectrum {
-                    self.spectrumBands = bands
-                }
+
+                self.smoothLeft = Self.smoothLevel(current: self.smoothLeft, target: leftNorm)
+                self.smoothRight = Self.smoothLevel(current: self.smoothRight, target: rightNorm)
+                self.updatePeakHold(level: self.smoothLeft, peak: &self.peakLeft, holdTicks: &self.leftPeakHoldTicks)
+                self.updatePeakHold(level: self.smoothRight, peak: &self.peakRight, holdTicks: &self.rightPeakHoldTicks)
+
+                self.meterStore.snapshot = AudioMeterSnapshot(
+                    leftLevel: self.smoothLeft,
+                    rightLevel: self.smoothRight,
+                    leftPeak: self.peakLeft,
+                    rightPeak: self.peakRight,
+                    spectrumBands: computedSpectrum ?? self.meterStore.snapshot.spectrumBands
+                )
             }
         }
     }
@@ -575,13 +650,8 @@ final class AudioEngineManager: ObservableObject {
         if isMuted || volumePercent <= 0.1 {
             faderMixer.outputVolume = 0.0
             if isMuted {
-                leftLevel = 0
-                rightLevel = 0
-                leftPeak = 0
-                rightPeak = 0
-                if showSpectrumFFT {
-                    spectrumBands = Array(repeating: 0.0, count: 20)
-                }
+                smoothLeft = 0; smoothRight = 0; peakLeft = 0; peakRight = 0
+                meterStore.reset()
             }
         } else {
             // Smooth audio taper capped strictly at 0 dB (linear 1.0) for clean, distortion-free output.
@@ -807,27 +877,24 @@ final class AudioEngineManager: ObservableObject {
 
     func togglePlayPause() {
         if isPlaying {
-            wasPlayingBeforeInterruption = false
             pause()
         } else {
             resumeOrStart()
         }
     }
 
-    func pause() {
+    func pause(clearInterruptionFlag: Bool = true) {
+        if clearInterruptionFlag {
+            wasPlayingBeforeInterruption = false
+        }
         guard isPlaying else { return }
         currentTime = computeElapsedSeconds()
         playerNode.pause()
         isPlaying = false
         isPausedWithScheduledBuffer = true
         // Instant visual meter drop on pause
-        leftLevel = 0
-        rightLevel = 0
-        leftPeak = 0
-        rightPeak = 0
-        if showSpectrumFFT {
-            spectrumBands = Array(repeating: 0.0, count: 20)
-        }
+        smoothLeft = 0; smoothRight = 0; peakLeft = 0; peakRight = 0
+        meterStore.reset()
         saveLastSession()
         syncNowPlaying()
     }
@@ -841,11 +908,9 @@ final class AudioEngineManager: ObservableObject {
             return
         }
 
-        // Fast-path (<1ms): resume already-scheduled audio buffer directly without re-scheduling!
-        if isPausedWithScheduledBuffer && audioFile != nil {
-            if !engine.isRunning {
-                ensureEngineRunning()
-            }
+        // Fast-path (<1ms): only resume already-scheduled buffer if AVAudioEngine is STILL running.
+        // If iOS stopped the engine while paused in background, scheduled segments are cleared and MUST be re-scheduled!
+        if isPausedWithScheduledBuffer && audioFile != nil && engine.isRunning {
             playerNode.play()
             isPlaying = true
             isPausedWithScheduledBuffer = false
@@ -853,13 +918,11 @@ final class AudioEngineManager: ObservableObject {
             return
         }
 
-        ensureEngineRunning()
         if audioFile != nil {
-            if playerNode.isPlaying {
-                isPlaying = true
-            } else {
-                scheduleFromCurrentOffset(autoplay: true)
-            }
+            seekFrameOffset = AVAudioFramePosition(currentTime * fileSampleRate)
+            isPausedWithScheduledBuffer = false
+            ensureEngineRunning()
+            scheduleFromCurrentOffset(autoplay: true)
             syncNowPlaying()
         } else if let track = currentTrack {
             loadAndStart(track: track, startAt: currentTime)
@@ -960,18 +1023,36 @@ final class AudioEngineManager: ObservableObject {
             duration = Double(fileTotalFrames) / max(1.0, fileSampleRate)
             currentAudioFormatLabel = Self.buildFormatBadge(url: track.url, format: file.fileFormat)
             currentTrack = track
+            currentArtworkImage = track.artworkData.flatMap { UIImage(data: $0) }
             currentTime = max(0, min(duration, seconds))
             seekFrameOffset = AVAudioFramePosition(currentTime * fileSampleRate)
-            engine.disconnectNodeOutput(playerNode)
-            engine.connect(playerNode, to: inputMixer, format: file.processingFormat)
+            reconnectPlayerNodeIfNeeded(format: file.processingFormat)
             isPlaying = false
             enrichCurrentTrackMetadata(track)
             syncNowPlaying()
         } else {
             currentTrack = track
+            currentArtworkImage = track.artworkData.flatMap { UIImage(data: $0) }
             currentTime = max(0, seconds)
             duration = track.duration
             enrichCurrentTrackMetadata(track)
+        }
+    }
+
+    private func reconnectPlayerNodeIfNeeded(format: AVAudioFormat) {
+        if let existing = connectedPlayerFormat, existing.isEqual(format) {
+            return
+        }
+        // Briefly pause engine when changing node format to prevent CoreAudio graph-lock stalls.
+        let wasRunning = engine.isRunning
+        if wasRunning {
+            engine.pause()
+        }
+        engine.disconnectNodeOutput(playerNode)
+        engine.connect(playerNode, to: inputMixer, format: format)
+        connectedPlayerFormat = format
+        if wasRunning {
+            try? engine.start()
         }
     }
 
@@ -979,6 +1060,7 @@ final class AudioEngineManager: ObservableObject {
         libraryManager?.loadRichMetadata(for: track) { [weak self] enriched in
             guard let self = self, self.currentTrack?.id == enriched.id else { return }
             self.currentTrack = enriched
+            self.currentArtworkImage = enriched.artworkData.flatMap { UIImage(data: $0) }
             if self.duration <= 0 && enriched.duration > 0 {
                 self.duration = enriched.duration
             }
@@ -1054,13 +1136,13 @@ final class AudioEngineManager: ObservableObject {
             duration = Double(fileTotalFrames) / max(1.0, fileSampleRate)
             currentAudioFormatLabel = Self.buildFormatBadge(url: track.url, format: file.fileFormat)
             currentTrack = track
+            currentArtworkImage = track.artworkData.flatMap { UIImage(data: $0) }
             currentTime = max(0, min(duration, seconds))
             seekFrameOffset = AVAudioFramePosition(currentTime * fileSampleRate)
             lastError = nil
 
-            // Reconnect playerNode using this file's native format; inputMixer converts cleanly to stereo.
-            engine.disconnectNodeOutput(playerNode)
-            engine.connect(playerNode, to: inputMixer, format: file.processingFormat)
+            // Only reconnect playerNode if the audio format changed (avoids stalling a running AVAudioEngine).
+            reconnectPlayerNodeIfNeeded(format: file.processingFormat)
 
             ensureEngineRunning()
             scheduleFromCurrentOffset(autoplay: true)
@@ -1068,6 +1150,8 @@ final class AudioEngineManager: ObservableObject {
             enrichCurrentTrackMetadata(track)
             syncNowPlaying()
         } catch {
+            audioFile = nil
+            currentArtworkImage = nil
             isPlaying = false
             lastError = "Não foi possível abrir \"\(track.title)\": \(error.localizedDescription)"
         }
@@ -1155,20 +1239,36 @@ final class AudioEngineManager: ObservableObject {
     // MARK: - Progress Timer & Now Playing
     private func startProgressTimer() {
         progressTimer?.invalidate()
-        progressTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
             guard let self = self else { return }
+
+            self.meterLock.lock()
+            let inForeground = self.isAppInForeground
+            self.meterLock.unlock()
+
             if self.isPlaying {
-                self.currentTime = min(self.duration, self.computeElapsedSeconds())
+                let elapsed = min(self.duration, self.computeElapsedSeconds())
+                if inForeground {
+                    self.currentTime = elapsed
+                }
                 self.sessionSaveTickCounter += 1
                 if self.sessionSaveTickCounter >= 12 {
                     self.sessionSaveTickCounter = 0
+                    self.currentTime = elapsed
                     self.saveLastSession()
                 }
-            } else if self.leftLevel > 0.001 || self.rightLevel > 0.001 || self.leftPeak > 0.001 || self.rightPeak > 0.001 {
-                self.leftLevel *= 0.65
-                self.rightLevel *= 0.65
-                self.leftPeak *= 0.78
-                self.rightPeak *= 0.78
+            } else if inForeground && (self.smoothLeft > 0.004 || self.smoothRight > 0.004 || self.peakLeft > 0.004 || self.peakRight > 0.004) {
+                self.smoothLeft *= 0.65
+                self.smoothRight *= 0.65
+                self.peakLeft *= 0.78
+                self.peakRight *= 0.78
+                self.meterStore.snapshot = AudioMeterSnapshot(
+                    leftLevel: self.smoothLeft,
+                    rightLevel: self.smoothRight,
+                    leftPeak: self.peakLeft,
+                    rightPeak: self.peakRight,
+                    spectrumBands: Array(repeating: 0.0, count: 20)
+                )
             }
 
             // Sleep Timer countdown with 3-second smooth fade-out
@@ -1184,6 +1284,8 @@ final class AudioEngineManager: ObservableObject {
                 }
             }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        progressTimer = timer
     }
 
     private func computeElapsedSeconds() -> TimeInterval {
@@ -1220,6 +1322,7 @@ final class AudioEngineManager: ObservableObject {
     private func syncNowPlaying() {
         nowPlaying.updateMetadata(
             track: currentTrack,
+            artworkImage: currentArtworkImage,
             elapsed: currentTime,
             duration: duration,
             isPlaying: isPlaying
@@ -1249,6 +1352,41 @@ final class AudioEngineManager: ObservableObject {
             name: .AVAudioEngineConfigurationChange,
             object: engine
         )
+        // Pause all UI meter dispatches while the iPhone screen is locked or app is in background
+        // so zero DispatchQueue.main.async blocks can ever pile up and freeze the UI!
+        nc.addObserver(
+            self,
+            selector: #selector(handleAppDidEnterBackground),
+            name: UIApplication.didEnterBackgroundNotification,
+            object: nil
+        )
+        nc.addObserver(
+            self,
+            selector: #selector(handleAppWillEnterForeground),
+            name: UIApplication.willEnterForegroundNotification,
+            object: nil
+        )
+    }
+
+    @objc private func handleAppDidEnterBackground() {
+        meterLock.lock()
+        isAppInForeground = false
+        meterLock.unlock()
+    }
+
+    @objc private func handleAppWillEnterForeground() {
+        meterLock.lock()
+        isAppInForeground = true
+        meterDispatchPending = false
+        lastMeterDispatchTime = 0
+        meterLock.unlock()
+
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            if self.isPlaying {
+                self.currentTime = min(self.duration, self.computeElapsedSeconds())
+            }
+        }
     }
 
     @objc private func handleEngineConfigurationChange(_ notification: Notification) {
@@ -1295,7 +1433,7 @@ final class AudioEngineManager: ObservableObject {
             case .began:
                 self.wasPlayingBeforeInterruption = self.isPlaying
                 if self.isPlaying {
-                    self.pause()
+                    self.pause(clearInterruptionFlag: false)
                 }
             case .ended:
                 let wasPlaying = self.wasPlayingBeforeInterruption

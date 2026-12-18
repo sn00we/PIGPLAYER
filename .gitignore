@@ -5,3 +5,8 @@ ios/dist/
 ios/PIGPLAYER.xcodeproj/
 *.ipa
 *.xcarchive
+ANDROID/dist/
+ANDROID/.gradle/
+ANDROID/build/
+ANDROID/app/build/
+*.apk

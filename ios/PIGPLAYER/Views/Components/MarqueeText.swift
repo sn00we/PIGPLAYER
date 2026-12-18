@@ -1,6 +1,7 @@
 import SwiftUI
 
 /// Smooth horizontal marquee label for long track titles and artist names.
+/// Cancels pending animation work items cleanly so animations never stack up over long sessions.
 struct MarqueeText: View {
     let text: String
     let font: Font
@@ -9,6 +10,8 @@ struct MarqueeText: View {
     @State private var textWidth: CGFloat = 0
     @State private var containerWidth: CGFloat = 0
     @State private var offset: CGFloat = 0
+    @State private var pendingWorkItem: DispatchWorkItem?
+    @State private var activeKey: String = ""
 
     var body: some View {
         GeometryReader { geo in
@@ -23,14 +26,10 @@ struct MarqueeText: View {
                     .background(
                         GeometryReader { textGeo in
                             Color.clear.onAppear {
-                                textWidth = textGeo.size.width
-                                containerWidth = geo.size.width
-                                restartAnimationIfNeeded()
+                                updateMetrics(newTextW: textGeo.size.width, newContainerW: geo.size.width)
                             }
                             .onChange(of: text) { _ in
-                                textWidth = textGeo.size.width
-                                containerWidth = geo.size.width
-                                restartAnimationIfNeeded()
+                                updateMetrics(newTextW: textGeo.size.width, newContainerW: geo.size.width)
                             }
                         }
                     )
@@ -39,20 +38,40 @@ struct MarqueeText: View {
             .frame(width: geo.size.width, alignment: needsScroll ? .leading : .center)
             .clipped()
             .onChange(of: geo.size.width) { newWidth in
-                containerWidth = newWidth
-                restartAnimationIfNeeded()
+                if abs(newWidth - containerWidth) > 2 {
+                    updateMetrics(newTextW: textWidth, newContainerW: newWidth)
+                }
+            }
+            .onDisappear {
+                pendingWorkItem?.cancel()
+                pendingWorkItem = nil
             }
         }
         .frame(height: 24)
     }
 
+    private func updateMetrics(newTextW: CGFloat, newContainerW: CGFloat) {
+        let key = "\(text)|\(Int(newTextW))|\(Int(newContainerW))"
+        guard key != activeKey else { return }
+        activeKey = key
+        textWidth = newTextW
+        containerWidth = newContainerW
+        restartAnimationIfNeeded()
+    }
+
     private func restartAnimationIfNeeded() {
-        offset = 0
+        pendingWorkItem?.cancel()
+        pendingWorkItem = nil
+
+        withAnimation(.none) {
+            offset = 0
+        }
+
         guard textWidth > containerWidth + 4 else { return }
         let distance = textWidth - containerWidth + 12
         let duration = max(3.0, Double(distance) / 28.0)
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+        let item = DispatchWorkItem {
             withAnimation(
                 .linear(duration: duration)
                 .repeatForever(autoreverses: true)
@@ -60,5 +79,7 @@ struct MarqueeText: View {
                 offset = -distance
             }
         }
+        pendingWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: item)
     }
 }

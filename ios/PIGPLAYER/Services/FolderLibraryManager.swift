@@ -57,7 +57,7 @@ final class FolderLibraryManager: ObservableObject {
     private let sortModeKey = "pigplayer_folder_sort_mode"
     private let scanQueue = DispatchQueue(label: "com.pigplayer.library.scan", qos: .userInitiated)
     private let metadataQueue = DispatchQueue(label: "com.pigplayer.library.metadata", qos: .utility)
-    private var artworkCache: [String: Data] = [:]
+    private var metadataCache: [String: Track] = [:]
 
     init() {
         if let rawSort = UserDefaults.standard.string(forKey: sortModeKey),
@@ -693,18 +693,8 @@ final class FolderLibraryManager: ObservableObject {
 
     // MARK: - On-Demand Lazy ID3 / Artwork Loading
     func loadRichMetadata(for track: Track, completion: @escaping (Track) -> Void) {
-        if let cachedArt = artworkCache[track.id], track.artworkData != nil {
-            let enriched = Track(
-                id: track.id,
-                url: track.url,
-                title: track.title,
-                artist: track.artist,
-                album: track.album,
-                folderName: track.folderName,
-                duration: track.duration,
-                artworkData: cachedArt
-            )
-            DispatchQueue.main.async { completion(enriched) }
+        if let cached = metadataCache[track.id] {
+            DispatchQueue.main.async { completion(cached) }
             return
         }
 
@@ -738,12 +728,10 @@ final class FolderLibraryManager: ObservableObject {
             )
 
             DispatchQueue.main.async {
-                if let art = artData {
-                    if self.artworkCache.count > 40 {
-                        self.artworkCache.removeAll()
-                    }
-                    self.artworkCache[track.id] = art
+                if self.metadataCache.count > 60 {
+                    self.metadataCache.removeAll()
                 }
+                self.metadataCache[track.id] = enriched
                 completion(enriched)
             }
         }

@@ -1,7 +1,31 @@
 import SwiftUI
 
-/// Original PIGPLAYER horizontal dual-channel (L/R) LED VU meter with Peak Hold,
+/// Isolated live container observing ONLY AudioMeterStore so MainPlayerView never re-renders at 30fps.
+struct LiveVUMeterContainer: View {
+    @ObservedObject var meterStore: AudioMeterStore
+    let style: VUMeterStyle
+    var customLow: Color = Color(hex: "#00E5FF")
+    var customMid: Color = Color(hex: "#9D4EDD")
+    var customHigh: Color = Color(hex: "#FF2A6D")
+
+    var body: some View {
+        let s = meterStore.snapshot
+        VUMeterView(
+            leftLevel: s.leftLevel,
+            rightLevel: s.rightLevel,
+            leftPeak: s.leftPeak,
+            rightPeak: s.rightPeak,
+            style: style,
+            customLow: customLow,
+            customMid: customMid,
+            customHigh: customHigh
+        )
+    }
+}
+
+/// Hardware-accelerated Canvas horizontal dual-channel (L/R) LED VU meter with Peak Hold,
 /// Studio Classic, Static Rainbow RGB, Animated Rainbow Flow, and 3-Color Custom palettes.
+/// Draws all 52 LEDs in a single GPU pass (zero SwiftUI view diffing or offscreen shadow lag).
 struct VUMeterView: View {
     let leftLevel: Float
     let rightLevel: Float
@@ -18,8 +42,7 @@ struct VUMeterView: View {
     var body: some View {
         Group {
             if style == .rainbowFlow {
-                // Only runs a lightweight 30fps animation timeline when Rainbow Flow is active
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { context in
                     let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3.0) / 3.0
                     meterContent(phase: phase)
                 }
@@ -71,21 +94,22 @@ struct VUMeterView: View {
                 .foregroundColor(PigTheme.amberGlow)
                 .frame(width: 12, alignment: .leading)
 
-            HStack(spacing: 2.5) {
-                ForEach(0..<segmentCount, id: \.self) { index in
+            Canvas { context, size in
+                let gap: CGFloat = 2.5
+                let totalGaps = gap * CGFloat(segmentCount - 1)
+                let segW = max(1, (size.width - totalGaps) / CGFloat(segmentCount))
+                let segH = size.height
+
+                for index in 0..<segmentCount {
                     let isLit = index < litCount
                     let isPeakLED = (index == peakIndex && index >= litCount)
                     let color = ledColor(index: index, isLit: isLit, isPeakLED: isPeakLED, phase: phase)
-
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(color)
-                        .frame(height: 9)
-                        .shadow(
-                            color: (isLit || isPeakLED) ? color.opacity(isPeakLED ? 0.95 : 0.72) : .clear,
-                            radius: isPeakLED ? 5 : (isLit ? 4 : 0)
-                        )
+                    let x = CGFloat(index) * (segW + gap)
+                    let rect = CGRect(x: x, y: 0, width: segW, height: segH)
+                    context.fill(Path(roundedRect: rect, cornerRadius: 2), with: .color(color))
                 }
             }
+            .frame(height: 9)
         }
     }
 
@@ -118,12 +142,10 @@ struct VUMeterView: View {
             return Color(red: 0.10, green: 0.90, blue: 0.36)
 
         case .rainbowStatic:
-            // Smooth full RGB rainbow across the 26 LEDs (cyan/blue -> green -> yellow -> orange -> red)
             let hue = (0.62 - ratio * 0.62 + 1.0).truncatingRemainder(dividingBy: 1.0)
             return Color(hue: hue, saturation: 0.95, brightness: 1.0)
 
         case .rainbowFlow:
-            // Continuously flowing animated rainbow spectrum
             let hue = (ratio * 0.85 - phase + 1.0).truncatingRemainder(dividingBy: 1.0)
             return Color(hue: hue, saturation: 0.95, brightness: 1.0)
 

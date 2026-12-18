@@ -62,6 +62,7 @@ final class NowPlayingController {
 
     func updateMetadata(
         track: Track?,
+        artworkImage: UIImage? = nil,
         elapsed: TimeInterval,
         duration: TimeInterval,
         isPlaying: Bool
@@ -80,7 +81,7 @@ final class NowPlayingController {
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0
         ]
 
-        if let data = track.artworkData, let image = UIImage(data: data) {
+        if let image = artworkImage ?? track.artworkData.flatMap({ UIImage(data: $0) }) {
             payload[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in
                 image
             }
